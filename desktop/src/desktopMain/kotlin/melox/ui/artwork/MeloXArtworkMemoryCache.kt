@@ -16,9 +16,9 @@ import melox.cache.MeloXResourceLruCache
  * cache/UI owner releases them, without forcing Java garbage collection.
  */
 internal object MeloXArtworkMemoryCache {
-    // A fresh home can request several covers together. Bound transient native
-    // decoder memory as well as the retained cache; waiting jobs remain cancellable.
-    val decodePermits = Semaphore(2)
+    // Allow up to 6 concurrent network artwork fetches so 2 slow CDN requests
+    // never stall the entire home shelf, while keeping cache budget strictly bounded.
+    val decodePermits = Semaphore(6)
     private val cache = MeloXResourceLruCache<String, ImageBitmap>(128, 64L * 1024 * 1024,
         { it.width.toLong() * it.height.toLong() * 8L }, { it.asSkiaBitmap().close() })
 
@@ -30,42 +30,89 @@ internal object MeloXArtworkMemoryCache {
 
 /** Owns the bitmap through the effect lifetime, including cancellation after IO.
  * Publication/lease release occurs on the UI dispatcher, outside drawing.
+ * Retries transient startup failures and optionally retains the previous resolution
+ * bitmap across viewport bucket changes without leaking or reading closed leases.
  */
 @Composable
-internal fun rememberMeloXArtworkBitmap(key: String?, cacheAllowed: Boolean = true, decode: () -> ImageBitmap?): ImageBitmap? {
-    var bitmap by remember(key) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(key, cacheAllowed) {
-        if (key.isNullOrBlank()) return@LaunchedEffect
-        var unpublished: ImageBitmap? = null
-        var lease: MeloXResourceLruCache.Lease<ImageBitmap>? = null
-        try {
-            if (!cacheAllowed) {
-                MeloXArtworkMemoryCache.decodePermits.withPermit {
-                    withContext(Dispatchers.IO) { unpublished = decode() }
+internal fun rememberMeloXArtworkBitmap(
+    key: String?,
+    cacheAllowed: Boolean = true,
+    retainIdentity: String? = null,
+    decode: () -> ImageBitmap?,
+): ImageBitmap? {
+    val ownerKey = retainIdentity ?: key
+    var bitmap by remember(ownerKey) { mutableStateOf<ImageBitmap?>(null) }
+    val activeLease = remember(ownerKey) { arrayOfNulls<MeloXResourceLruCache.Lease<ImageBitmap>>(1) }
+    val activeUnpublished = remember(ownerKey) { arrayOfNulls<ImageBitmap>(1) }
+    val latestDecode by rememberUpdatedState(decode)
+    DisposableEffect(ownerKey) {
+        onDispose {
+            bitmap = null
+            activeLease[0]?.close()
+            activeLease[0] = null
+            activeUnpublished[0]?.asSkiaBitmap()?.close()
+            activeUnpublished[0] = null
+        }
+    }
+    LaunchedEffect(ownerKey, key, cacheAllowed) {
+        if (key.isNullOrBlank()) {
+            bitmap = null
+            activeLease[0]?.close()
+            activeLease[0] = null
+            activeUnpublished[0]?.asSkiaBitmap()?.close()
+            activeUnpublished[0] = null
+            return@LaunchedEffect
+        }
+        val retryDelaysMs = longArrayOf(0L, 600L, 1_800L)
+        for (attempt in retryDelaysMs.indices) {
+            if (retryDelaysMs[attempt] > 0L) kotlinx.coroutines.delay(retryDelaysMs[attempt])
+            var unpublished: ImageBitmap? = null
+            var lease: MeloXResourceLruCache.Lease<ImageBitmap>? = null
+            try {
+                if (!cacheAllowed) {
+                    MeloXArtworkMemoryCache.decodePermits.withPermit {
+                        withContext(Dispatchers.IO) { unpublished = latestDecode() }
+                    }
+                    val decoded = unpublished ?: continue
+                    val oldLease = activeLease[0]
+                    val oldUnpublished = activeUnpublished[0]
+                    activeLease[0] = null
+                    activeUnpublished[0] = decoded
+                    bitmap = decoded
+                    unpublished = null
+                    oldLease?.close()
+                    oldUnpublished?.asSkiaBitmap()?.close()
+                    return@LaunchedEffect
                 }
-                bitmap = unpublished
-                awaitCancellation()
-            }
-            lease = MeloXArtworkMemoryCache.acquire(key)
-            if (lease == null) {
-                MeloXArtworkMemoryCache.decodePermits.withPermit {
-                    // Another visible owner may have loaded this image while we waited.
-                    lease = MeloXArtworkMemoryCache.acquire(key)
-                    if (lease == null) {
-                        withContext(Dispatchers.IO) { unpublished = decode() }
-                        val decoded = unpublished ?: return@LaunchedEffect
-                        lease = MeloXArtworkMemoryCache.publishAndAcquire(key, decoded)
-                        unpublished = null
+                lease = MeloXArtworkMemoryCache.acquire(key)
+                if (lease == null) {
+                    MeloXArtworkMemoryCache.decodePermits.withPermit {
+                        // Another visible owner may have loaded this image while we waited.
+                        lease = MeloXArtworkMemoryCache.acquire(key)
+                        if (lease == null) {
+                            withContext(Dispatchers.IO) { unpublished = latestDecode() }
+                            val decoded = unpublished ?: continue
+                            lease = MeloXArtworkMemoryCache.publishAndAcquire(key, decoded)
+                            unpublished = null
+                        }
                     }
                 }
+                val acquired = lease ?: continue
+                val oldLease = activeLease[0]
+                val oldUnpublished = activeUnpublished[0]
+                activeLease[0] = acquired
+                activeUnpublished[0] = null
+                bitmap = acquired.value
+                lease = null
+                oldLease?.close()
+                oldUnpublished?.asSkiaBitmap()?.close()
+                return@LaunchedEffect
+            } finally {
+                lease?.close()
+                // withContext propagates cancellation before returning its result.
+                // A completed decode must not leak when the page/URL changed during IO.
+                unpublished?.asSkiaBitmap()?.close()
             }
-            bitmap = checkNotNull(lease).value
-            awaitCancellation()
-        } finally {
-            lease?.close()
-            // withContext propagates cancellation before returning its result.
-            // A completed decode must not leak when the page/URL changed during IO.
-            unpublished?.asSkiaBitmap()?.close()
         }
     }
     return bitmap

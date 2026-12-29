@@ -49,6 +49,7 @@ import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.navigation.MeloXPointerMode
 import melox.ui.screens.MeloXBrowseArtworkImage
+import melox.ui.theme.MeloXColors
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.floor
@@ -116,43 +117,71 @@ internal fun <T> DesktopHomePagingShelf(values: List<T>, itemKey: (T) -> Any, wi
 
 @Composable
 private fun HomePageButton(next: Boolean, tag: String, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.size(28.dp, 44.dp).shadow(8.dp, CircleShape).clip(CircleShape)
-        .background(MaterialTheme.colorScheme.surface.copy(alpha = .92f)).border(.7.dp, Color.White.copy(alpha = .34f), CircleShape)
+    val colors = MaterialTheme.colorScheme
+    Box(modifier.size(30.dp, 46.dp).shadow(10.dp, CircleShape).clip(CircleShape)
+        .background(colors.surface.copy(alpha = .90f)).border(.5.dp, colors.onSurface.copy(alpha = .16f), CircleShape)
         .testTag(tag).semantics { contentDescription = desktopString(if (next) "ui.desktop.pagination.next" else "ui.desktop.pagination.previous") }
         .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        MeloXSymbolIcon(if (next) MeloXSymbol.ChevronRight else MeloXSymbol.ChevronLeft, size = 15,
-            weight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+        MeloXSymbolIcon(if (next) MeloXSymbol.ChevronRight else MeloXSymbol.ChevronLeft, size = 14,
+            weight = FontWeight.SemiBold, color = colors.onSurface.copy(alpha = .75f))
     }
 }
 
 @Composable
 internal fun DesktopHomeMediaCard(title: String, subtitle: String, artwork: String?, width: Dp, tag: String, playCount: Long = 0,
-    onOpen: () -> Unit, onPlay: (() -> Unit)? = null, isCircular: Boolean = false) {
+    onOpen: () -> Unit, onPlay: (() -> Unit)? = null, isCircular: Boolean = false,
+    isFavorited: Boolean? = null, onToggleFavorite: (() -> Unit)? = null) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val duration = if (MeloXSettingsRuntime.reduceMotion) 0 else 240
+    val duration = if (MeloXSettingsRuntime.reduceMotion) 0 else 220
     val scale by animateFloatAsState(if (hovered) 1.018f else 1f, tween(duration), label = "home-media-hover")
+    val colors = MaterialTheme.colorScheme
+    val accent = MeloXColors.appleAccent()
+    val cardShape = if (isCircular) CircleShape else ContinuousRoundedRectangle(12.dp)
     Column(Modifier.width(width).hoverable(interaction), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(width)) {
-            MeloXBrowseArtworkImage(artwork, MaterialTheme.colorScheme.surfaceVariant, Modifier.fillMaxSize()
-                .graphicsLayer { scaleX = scale; scaleY = scale }.clip(if (isCircular) CircleShape else ContinuousRoundedRectangle(9.dp))
+            MeloXBrowseArtworkImage(artwork, colors.surfaceVariant, Modifier.fillMaxSize()
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .clip(cardShape)
+                .border(0.5.dp, colors.onSurface.copy(alpha = 0.09f), cardShape)
                 .testTag(tag).clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onOpen))
             if (MeloXSettingsRuntime.showPlaylistPlayCount && playCount > 0) Box(Modifier.align(Alignment.TopEnd).padding(8.dp)
-                .clip(CircleShape).background(Color.Black.copy(alpha = .48f)).padding(horizontal = 7.dp, vertical = 5.dp)) {
+                .clip(CircleShape).background(Color.Black.copy(alpha = .50f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                .padding(horizontal = 7.dp, vertical = 4.dp)) {
                 DesktopHomePlayCount(playCount)
+            }
+            if (onToggleFavorite != null) {
+                val fav = isFavorited == true
+                androidx.compose.animation.AnimatedVisibility(hovered || fav || MeloXPointerMode.touch,
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                    enter = fadeIn(tween(duration)) + scaleIn(tween(duration)),
+                    exit = fadeOut(tween(duration)) + scaleOut(tween(duration))) {
+                    Box(Modifier.size(30.dp).shadow(6.dp, CircleShape).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = if (fav) .60f else .46f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                        .testTag("$tag:favorite")
+                        .semantics { contentDescription = desktopString(if (fav) "ui.desktop.collection.unfavorite" else "ui.desktop.collection.favorite") }
+                        .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onToggleFavorite),
+                        contentAlignment = Alignment.Center) {
+                        MeloXSymbolIcon(if (fav) MeloXSymbol.HeartFill else MeloXSymbol.Heart, size = 13,
+                            weight = FontWeight.SemiBold, color = if (fav) accent else Color.White)
+                    }
+                }
             }
             if (onPlay != null) androidx.compose.animation.AnimatedVisibility(hovered || MeloXPointerMode.touch,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
                 enter = fadeIn(tween(duration)) + scaleIn(tween(duration)), exit = fadeOut(tween(duration)) + scaleOut(tween(duration))) {
-                Box(Modifier.size(42.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(Color(0xFFFF3B30))
+                Box(Modifier.size(38.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(accent)
+                    .border(0.5.dp, Color.White.copy(alpha = 0.24f), CircleShape)
                     .testTag("$tag:play").semantics { contentDescription = desktopFormat("ui.common.play_named", title) }
                     .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onPlay), contentAlignment = Alignment.Center) {
-                    MeloXSymbolIcon(MeloXSymbol.Play, size = 17, weight = FontWeight.SemiBold, color = Color.White)
+                    MeloXSymbolIcon(MeloXSymbol.Play, size = 15, weight = FontWeight.SemiBold, color = Color.White)
                 }
             }
         }
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
+        Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, color = colors.onSurface.copy(alpha = .58f),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

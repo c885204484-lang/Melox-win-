@@ -82,6 +82,12 @@ kotlin {
     }
 }
 
+// Strip non-host native libraries (e.g. 2.2 MB Linux .so on Windows builds).
+tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("desktopProcessResources") {
+    val isWin = System.getProperty("os.name").orEmpty().lowercase().contains("win")
+    if (isWin) exclude("autosync/native/*.so") else exclude("autosync/native/*.dll")
+}
+
 // The three public model packs are fetched separately, never committed. Windows
 // CI runs this executable explicitly using the production test classpath.
 tasks.register<JavaExec>("verifyAutoSyncModelContracts") {

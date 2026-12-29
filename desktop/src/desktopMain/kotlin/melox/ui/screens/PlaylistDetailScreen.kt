@@ -216,6 +216,16 @@ fun PlaylistDetailScreen(
             }
         }
 
+        val collectionsSnapshot by melox.library.MeloXCollectionsStore.snapshot.collectAsState()
+        val sessionRevision by NeteaseSessionStore.revision.collectAsState()
+        val locallySavedPlaylist = remember(collectionsSnapshot, shown.id, shown.providerPlaylist?.id) {
+            melox.library.MeloXCollectionsStore.isPlaylistFavorited(shown)
+        }
+        val neteaseCanSubscribe = remember(playlist.providerPlaylist, sessionRevision) {
+            playlist.providerPlaylist == null && NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())
+        }
+        val effectiveFavorite = if (neteaseCanSubscribe) (subscribed == true || locallySavedPlaylist) else locallySavedPlaylist
+
         melox.ui.desktop.MeloXDesktopCollectionDetail(
             kind = desktopString("ui.common.playlist"),
             title = shown.name,
@@ -247,21 +257,30 @@ fun PlaylistDetailScreen(
                     rows.firstOrNull()?.let { PlaybackCommands.playQueue(rows, it.id) }
                 }
             },
-            isFavorite = subscribed == true,
+            isFavorite = effectiveFavorite,
             favoriteEnabled = !busy,
-            onFavorite = if (playlist.providerPlaylist != null) null else {{
-                busy = true
-                scope.launch {
-                    try {
-                        melox.network.NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie() })
-                            .setPlaylistSubscribed(shown.id, subscribed != true)
-                        subscribed = subscribed != true
-                        operation = null
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (failure: Exception) { operation = failure.message ?: desktopString("ui.error.favorite_failed") }
-                    finally { busy = false }
+            onFavorite = {
+                val desired = !effectiveFavorite
+                if (!neteaseCanSubscribe) {
+                    melox.library.MeloXCollectionsStore.setPlaylistFavorited(shown, desired)
+                    operation = null
+                } else {
+                    busy = true
+                    scope.launch {
+                        try {
+                            melox.network.NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie() })
+                                .setPlaylistSubscribed(shown.id, desired)
+                            subscribed = desired
+                            melox.library.MeloXCollectionsStore.setPlaylistFavorited(shown, desired)
+                            operation = null
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (failure: Exception) {
+                            operation = failure.message ?: desktopString("ui.error.favorite_failed")
+                        }
+                        finally { busy = false }
+                    }
                 }
-            }},
+            },
             onDownload = if (playlist.providerPlaylist != null) null else {{
                 val store = melox.download.MeloXDownloadStore.instance()
                 val ref = melox.download.MeloXDownloadPlaylistRef(shown.id, shown.name, shown.coverUrl)

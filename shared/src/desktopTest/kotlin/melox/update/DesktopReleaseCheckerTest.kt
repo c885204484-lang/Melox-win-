@@ -44,15 +44,17 @@ class DesktopReleaseCheckerTest {
     }
 
     @Test fun emptyStableChannelIsOnlyReportedForVerifiedPublicRepo() = runBlocking {
-        val paths = mutableListOf<String>()
-        val checker = fake { req ->
-            paths += req.url.toString()
-            if (req.url.encodedPath.endsWith("/releases/latest")) reply(req, 404)
-            else reply(req, 200, """{"full_name":"MeloX-Third/MeloX-Linux"}""")
+        for (platform in DesktopReleasePlatform.entries) {
+            val paths = mutableListOf<String>()
+            val checker = fake { req ->
+                paths += req.url.toString()
+                if (req.url.encodedPath.endsWith("/releases/latest")) reply(req, 404)
+                else reply(req, 200, """{"full_name":"${platform.fullName}"}""")
+            }
+            assertEquals(DesktopReleaseResult.NoStableRelease, checker.check(platform, null))
+            assertEquals(listOf("${platform.repositoryApi}/releases/latest", platform.repositoryApi), paths)
+            assertEquals(DesktopReleaseResult.Failed(DesktopCheckFailure.Service), fake { reply(it, 404) }.check(platform, null))
         }
-        assertEquals(DesktopReleaseResult.NoStableRelease, checker.check(linux, null))
-        assertEquals(listOf("${linux.repositoryApi}/releases/latest", linux.repositoryApi), paths)
-        assertEquals(DesktopReleaseResult.Failed(DesktopCheckFailure.Service), fake { reply(it, 404) }.check(linux, null))
     }
 
     @Test fun rateLimitedOrRedirectedOrUnavailableIsNotNoRelease() = runBlocking {
@@ -79,6 +81,52 @@ class DesktopReleaseCheckerTest {
         assertEquals(DesktopReleaseResult.Failed(DesktopCheckFailure.Connection), fake {
             throw IOException("synthetic offline")
         }.check(windows, null))
+    }
+
+    @Test fun windowsForkCoordinatesAndManifestReleaseParsingVerifyTrustedDownloadAndSha256() {
+        assertEquals("c885204484-lang/Melox-win-", windows.fullName)
+        assertEquals("https://github.com/c885204484-lang/Melox-win-", windows.repositoryUrl)
+        assertNotNull(melox.MeloXBuildConfig.DESKTOP_RELEASE_VERSION)
+
+        val validSha = "a".repeat(64)
+        val manifest = org.json.JSONObject(
+            """
+            {
+              "version": "1.0.2",
+              "tag": "v1.0.2",
+              "notes": "修复若干问题",
+              "windows": {
+                "assetName": "MeloX-Desktop-Windows-1.0.2.zip",
+                "downloadUrl": "https://github.com/c885204484-lang/Melox-win-/releases/download/v1.0.2/MeloX-Desktop-Windows-1.0.2.zip",
+                "sha256": "$validSha"
+              }
+            }
+            """.trimIndent(),
+        )
+        val parsed = (parseManifestRelease(windows, "1.0.1", manifest) as DesktopReleaseResult.Stable).release
+        assertEquals(DesktopReleaseRelation.Newer, parsed.relation)
+        assertEquals("v1.0.2", parsed.tag)
+        assertEquals("修复若干问题", parsed.notes)
+        assertEquals(validSha, parsed.sha256)
+        assertEquals(
+            "https://github.com/c885204484-lang/Melox-win-/releases/download/v1.0.2/MeloX-Desktop-Windows-1.0.2.zip",
+            parsed.assetUrl,
+        )
+
+        // Untrusted third-party download URL must be stripped out even if manifest tag is valid.
+        val untrusted = org.json.JSONObject(
+            """
+            {
+              "tag": "v1.0.2",
+              "windows": {
+                "assetName": "evil.zip",
+                "downloadUrl": "https://evil.invalid/evil.zip"
+              }
+            }
+            """.trimIndent(),
+        )
+        val safeParsed = (parseManifestRelease(windows, "1.0.1", untrusted) as DesktopReleaseResult.Stable).release
+        assertNull(safeParsed.assetUrl)
     }
 
     private fun stable(tag: String) =

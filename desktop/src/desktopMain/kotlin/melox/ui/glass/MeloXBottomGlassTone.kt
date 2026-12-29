@@ -21,4 +21,7 @@ val LocalBottomBarTone = staticCompositionLocalOf { Float.NaN }
     Color.White.copy(alpha = 0.56f), MaterialTheme.colorScheme.surface.copy(alpha = 0.58f), bottomBarTone(),
 )
 
-@Composable fun bottomGlassSurfaceColor(): Color = bottomGlassFallbackColor().copy(alpha = MeloXChromeTokens.BottomSurfaceAlpha)
+@Composable fun bottomGlassSurfaceColor(): Color {
+    val opacity = melox.settings.MeloXSettingsRuntime.liquidGlassOpacity.coerceIn(0.35f, 0.92f)
+    return bottomGlassFallbackColor().copy(alpha = opacity)
+}

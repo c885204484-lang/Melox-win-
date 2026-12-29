@@ -52,13 +52,13 @@ class MeloXEqualizerController(private val sampleRate: Int = 44_100,
     private class Bank(settings: MeloXEqualizerSettings, sampleRate: Int) {
         val bypass = !settings.enabled || settings.preampDb == 0f && settings.gainsDb.all { it == 0f }
         private val gain = if (settings.enabled) 10.0.pow(settings.preampDb.toDouble().coerceIn(-12.0, 12.0) / 20) else 1.0
-        private val filters = if (!settings.enabled) emptyList() else settings.gainsDb.mapIndexedNotNull { index, db ->
+        private val filters: Array<Peak> = if (!settings.enabled) emptyArray() else settings.gainsDb.mapIndexedNotNull { index, db ->
             if (db == 0f) null else Peak(TARGET_FREQUENCIES_HZ[index].toDouble(), db.toDouble().coerceIn(-12.0, 12.0), sampleRate)
-        }
+        }.toTypedArray()
         fun filter(input: Double, channel: Int): Double {
             if (bypass) return input
             var output = input * gain
-            filters.forEach { output = it.filter(output, channel) }
+            for (i in filters.indices) output = filters[i].filter(output, channel)
             return output
         }
     }

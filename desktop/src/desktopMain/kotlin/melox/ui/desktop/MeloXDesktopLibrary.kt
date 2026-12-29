@@ -1,22 +1,29 @@
 package melox.ui.desktop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import melox.account.NeteaseSessionStore
 import melox.account.rememberNeteaseSessionStore
+import melox.library.MeloXCollectionsStore
 import melox.library.NeteaseLibraryCache
 import melox.library.NeteaseLibraryClient
 import melox.library.NeteasePlaylistSummary
@@ -32,37 +39,56 @@ import melox.ui.screens.PlaylistRemovalCatalog
 import melox.ui.screens.PlaylistRemovalConsent
 import melox.ui.screens.rememberLibraryPlaylistGateway
 import melox.ui.screens.NeteasePlaylistRemovalDialog
+import melox.ui.theme.MeloXColors
+import melox.ui.theme.MeloXDesktopDisplayFontFamily
 import melox.ui.theme.MeloXDesktopTextFontFamily
 import kotlin.math.floor
 
 private data class DesktopLibraryCard(val id: Long, val title: String, val subtitle: String, val artwork: String?, val playlist: NeteasePlaylistSummary? = null, val open: () -> Unit)
 
-/** Non-NetEase providers keep the Mac grid/list structure with their real playlists. */
+/** Non-NetEase providers keep the macOS 27 grid/list structure alongside local collections. */
 @Composable
 internal fun MeloXDesktopProviderLibrary(source: MusicSource, playlists: List<NeteasePlaylistSummary>,
     loading: Boolean, error: String?, accountName: String?, onLogin: () -> Unit, onRetry: () -> Unit,
     onOpen: (NeteasePlaylistSummary) -> Unit) {
+    val collections by MeloXCollectionsStore.snapshot.collectAsState()
+    var creatingFolder by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = MeloXDesktopTextFontFamily,
-        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).desktopVerticalScroll()
-            .padding(horizontal = 34.dp, vertical = 28.dp).testTag("desktop-provider-library")) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(desktopString("ui.navigation.library"), fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                    Text(source.displayName, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        fontSize = 13.sp, color = colors.onSurface)) {
+        Column(Modifier.fillMaxSize().background(colors.background).desktopVerticalScroll()
+            .padding(horizontal = 36.dp, vertical = 28.dp).testTag("desktop-provider-library"),
+            verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(desktopString("ui.navigation.library"), fontFamily = MeloXDesktopDisplayFontFamily, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                        Text(source.displayName, fontSize = 12.5.sp, color = colors.onSurfaceVariant)
+                    }
+                    accountName?.let { Text(it, color = colors.onSurfaceVariant, fontSize = 12.5.sp) }
                 }
-                accountName?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                HorizontalDivider(thickness = 0.5.dp, color = colors.onSurface.copy(alpha = 0.08f))
             }
-            Spacer(Modifier.height(22.dp))
+            DesktopCollectionsOverviewSection(
+                onCreateFolder = { creatingFolder = true },
+                onOpenSavedPlaylist = { saved -> onOpen(saved.toNeteasePlaylistSummary()) },
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = colors.onSurface.copy(alpha = 0.08f))
+            Text(
+                collectionUiText("${source.displayName} 歌单", "${source.displayName} Playlists"),
+                fontFamily = MeloXDesktopDisplayFontFamily,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+            )
             when {
-                loading && playlists.isEmpty() -> Box(Modifier.fillMaxWidth().height(340.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                loading && playlists.isEmpty() -> Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MeloXColors.appleAccent())
                 }
-                playlists.isEmpty() -> Column(Modifier.fillMaxWidth().heightIn(min = 340.dp),
+                playlists.isEmpty() -> Column(Modifier.fillMaxWidth().heightIn(min = 240.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
                     Text(desktopString(if (accountName == null) "ui.desktop.library.sign_in_title" else "ui.desktop.library.empty"),
-                        fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text(error ?: desktopString("ui.desktop.library.empty.message"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(error ?: desktopString("ui.desktop.library.empty.message"), color = colors.onSurfaceVariant)
                     if (accountName == null) DesktopDialogButton("ui.common.login", prominent = true, tag = "provider-library-login", onClick = onLogin)
                     if (error != null) DesktopDialogButton("ui.common.retry", tag = "provider-library-retry", onClick = onRetry)
                 }
@@ -73,18 +99,23 @@ internal fun MeloXDesktopProviderLibrary(source: MusicSource, playlists: List<Ne
                         playlists.chunked(count).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                                 row.forEach { playlist ->
+                                    val key = MeloXCollectionsStore.keyFor(playlist)
+                                    val fav = key in collections.favoritePlaylistKeys
                                     DesktopHomeMediaCard(playlist.name, playlist.creatorName, playlist.coverUrl, width,
                                         "desktop-provider-library-card:${playlist.id}", playlist.playCount,
-                                        onOpen = { onOpen(playlist) })
+                                        onOpen = { onOpen(playlist) },
+                                        isFavorited = fav,
+                                        onToggleFavorite = { MeloXCollectionsStore.togglePlaylistFavorite(playlist) })
                                 }
                             }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(80.dp))
+            Spacer(Modifier.height(92.dp))
         }
     }
+    if (creatingFolder) DesktopCreateCollectionFolderDialog(onDismiss = { creatingFolder = false })
 }
 
 /** DesktopLibraryView uses sidebar destinations, never the phone segmented picker. */
@@ -92,7 +123,7 @@ internal fun MeloXDesktopProviderLibrary(source: MusicSource, playlists: List<Ne
 internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
     val session = rememberNeteaseSessionStore()
     val revision by NeteaseSessionStore.revision.collectAsState()
-    val section = page ?: "Songs"
+    var section by remember(page) { mutableStateOf(page ?: "Playlists") }
     val identityRevision by NeteaseSessionStore.libraryIdentityRevision.collectAsState()
     val identityKey = if (section in setOf("Songs", "Playlists")) identityRevision else 0L
     val cookie = remember(revision) { NeteaseSessionStore.readCookie() }
@@ -116,6 +147,7 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
         section == "Playlists" && playlist == null && offlineRows == null && !loading && error == null)
     var removingPlaylist by remember(section, playlist, removeGateway) { mutableStateOf<PlaylistRemovalConsent?>(null) }
     var creating by remember(cookie, revision, identityKey) { mutableStateOf(false) }
+    var creatingLocalFolder by remember(section) { mutableStateOf(false) }
     var busy by remember(cookie, revision, identityKey) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val title = when (section) {
@@ -205,6 +237,47 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
     melox.ui.navigation.MeloXBackHandler(LocalSonifyDedicatedLibraryPage.current && (playlist != null || podcast != null)) {
         if (playlist != null) playlist = null else podcast = null
     }
+    val showInlineTabs = playlist == null && podcast == null && section !in setOf("Cloud", "Downloads")
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (showInlineTabs) {
+            val tabItems = listOf(
+                "Playlists" to desktopString("ui.navigation.library.liked_playlists"),
+                "Songs" to desktopString("ui.navigation.library.liked_songs"),
+                "Albums" to desktopString("ui.navigation.library.liked_albums"),
+                "Artists" to desktopString("ui.library.artists.title"),
+                "History" to desktopString("ui.navigation.library.history"),
+            )
+            val colors = MaterialTheme.colorScheme
+            Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .clip(ContinuousRoundedRectangle(9.dp))
+                        .background(colors.onSurface.copy(alpha = 0.06f))
+                        .border(0.5.dp, colors.onSurface.copy(alpha = 0.09f), ContinuousRoundedRectangle(9.dp))
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    tabItems.forEach { (id, label) ->
+                        val active = section == id
+                        Box(
+                            Modifier
+                                .height(28.dp)
+                                .clip(ContinuousRoundedRectangle(7.dp))
+                                .background(if (active) colors.surface else Color.Transparent)
+                                .then(if (active) Modifier.border(0.5.dp, colors.onSurface.copy(alpha = 0.12f), ContinuousRoundedRectangle(7.dp)) else Modifier)
+                                .testTag("desktop-library-tab:$id")
+                                .clickable(role = Role.Tab) { section = id }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label, fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) colors.onSurface else colors.onSurface.copy(alpha = 0.68f))
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
     when {
         section == "Cloud" -> MeloXDesktopCloud(onLogin)
         section == "Downloads" -> MeloXDesktopDownloads()
@@ -212,13 +285,23 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
         podcast != null -> MeloXDesktopPodcastDetail(universal, requireNotNull(podcast)) { podcast = null }
         offlineRows != null -> DesktopCachedNeteaseLibrary(section, title, requireNotNull(offlineRows), loading) { refresh++ }
         section in setOf("Songs", "History") -> DesktopLibrarySongs(title, songs, loading, error, { refresh++ }, if (session.isLoggedIn) null else onLogin, tag = "desktop-library:$section")
-        else -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).desktopVerticalScroll().padding(horizontal = 34.dp, vertical = 28.dp).testTag("desktop-library:$section"), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(desktopString(title), Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                if (section == "Playlists") DesktopDialogButton("ui.playlists.create.title", session.isLoggedIn && error == null && !loading, "desktop-library-create") { creating = true }
+        else -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).desktopVerticalScroll().padding(horizontal = 36.dp, vertical = 22.dp).testTag("desktop-library:$section"), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(desktopString(title), Modifier.weight(1f), fontFamily = MeloXDesktopDisplayFontFamily, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                    if (section == "Playlists") DesktopDialogButton("ui.playlists.create.title", session.isLoggedIn && error == null && !loading, "desktop-library-create") { creating = true }
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+            }
+            if (section == "Playlists") {
+                DesktopCollectionsOverviewSection(
+                    onCreateFolder = { creatingLocalFolder = true },
+                    onOpenSavedPlaylist = { saved -> playlist = saved.toNeteasePlaylistSummary() },
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
             }
             when {
-                loading -> Box(Modifier.fillMaxWidth().height(340.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+                loading -> Box(Modifier.fillMaxWidth().height(340.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MeloXColors.appleAccent()) }
                 cards.isEmpty() -> Column(Modifier.fillMaxWidth().heightIn(min = 340.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
                     Text(desktopString(if (session.isLoggedIn) "ui.desktop.library.empty" else "ui.desktop.library.sign_in_title"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text(error ?: desktopString(if (session.isLoggedIn) "ui.desktop.library.empty.message" else "ui.desktop.library.sign_in_message"))
@@ -240,9 +323,12 @@ internal fun MeloXDesktopLibrary(page: String?, onLogin: () -> Unit) {
                     } } }
                 }
             }
-            Spacer(Modifier.height(70.dp))
+            Spacer(Modifier.height(90.dp))
         }
     }
+        }
+    }
+    if (creatingLocalFolder) DesktopCreateCollectionFolderDialog(onDismiss = { creatingLocalFolder = false })
     if (creating && offlineRows == null) DesktopPlaylistCreation(true, busy, error, { if (!busy) creating = false }) { name, private ->
         busy = true
         scope.launch {

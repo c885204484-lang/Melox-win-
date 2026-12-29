@@ -1,7 +1,10 @@
 package melox.platform
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Properties
+
+private val storageLock = Any()
 
 private val dataDir: File by lazy {
     val home = System.getProperty("user.home")
@@ -16,34 +19,40 @@ private val settingsFile: File by lazy {
     File(dataDir, "settings.properties").also { if (!it.exists()) it.createNewFile() }
 }
 
-private fun loadSettings(): Properties {
+private fun loadSettingsLocked(): Properties {
     val props = Properties()
     if (settingsFile.exists()) {
-        settingsFile.inputStream().use { props.load(it) }
+        runCatching { settingsFile.inputStream().use { props.load(it) } }
     }
     return props
 }
 
-private fun saveSettings(props: Properties) {
-    settingsFile.outputStream().use { props.store(it, null) }
+private fun saveSettingsLocked(props: Properties) {
+    val bytes = ByteArrayOutputStream().use { out ->
+        props.store(out, null)
+        out.toByteArray()
+    }
+    atomicWrite(settingsFile, bytes)
 }
 
 actual fun meloXDataDir(): String = dataDir.absolutePath
 
 actual fun meloXCacheDir(): String = cacheDir.absolutePath
 
-actual fun readSettings(key: String): String? = loadSettings().getProperty(key)
-
-actual fun writeSettings(key: String, value: String) {
-    val props = loadSettings()
-    props.setProperty(key, value)
-    saveSettings(props)
+actual fun readSettings(key: String): String? = synchronized(storageLock) {
+    loadSettingsLocked().getProperty(key)
 }
 
-actual fun deleteSettings(key: String) {
-    val props = loadSettings()
+actual fun writeSettings(key: String, value: String) = synchronized(storageLock) {
+    val props = loadSettingsLocked()
+    props.setProperty(key, value)
+    saveSettingsLocked(props)
+}
+
+actual fun deleteSettings(key: String) = synchronized(storageLock) {
+    val props = loadSettingsLocked()
     props.remove(key)
-    saveSettings(props)
+    saveSettingsLocked(props)
 }
 
 actual fun readFile(path: String): String? {
@@ -54,9 +63,10 @@ actual fun readFile(path: String): String? {
     }
 }
 
-actual fun writeFile(path: String, content: String) {
-    File(path).parentFile?.mkdirs()
-    File(path).writeText(content)
+actual fun writeFile(path: String, content: String) = synchronized(storageLock) {
+    val target = File(path)
+    target.parentFile?.mkdirs()
+    atomicWrite(target, content.toByteArray(Charsets.UTF_8))
 }
 
 actual fun deleteFile(path: String) {

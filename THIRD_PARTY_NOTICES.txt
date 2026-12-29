@@ -1,0 +1,37 @@
+MeloX Windows (Fork) — Third-Party Licenses & Attribution Notices
+=================================================================
+
+This repository (https://github.com/c885204484-lang/Melox-win-) is a
+GPLv3-licensed derivative work (fork) modified in December 2026 from:
+
+1. MeloX-Third/MeloX-Windows (Direct Upstream, GPLv3)
+   https://github.com/MeloX-Third/MeloX-Windows
+2. lladlam/MeloX-Android (Upstream Android Port, GPLv3)
+   https://github.com/lladlam/MeloX-Android
+3. youshen2/MeloX / lladlam/MeloX (Original Upstream, GPLv3)
+   https://github.com/youshen2/MeloX
+
+Complete corresponding source code for this fork is published under the
+GNU General Public License v3.0 (see LICENSE) at:
+https://github.com/c885204484-lang/Melox-win-
+
+Bundled & Referenced Third-Party Components
+-------------------------------------------
+- FFmpeg (GPLv3, --enable-gpl --enable-version3)
+  Source & build details: see desktop/src/main/resources/decoder/README.md
+  https://ffmpeg.org/
+- Kyant Capsule 2.1.3 & Shapes 1.2.0 / Glass Optics (Apache License 2.0)
+  See desktop/src/main/resources/parity/glass-Apache-2.0.txt and
+  desktop/src/main/resources/parity/glass-optics-NOTICE.txt
+- NeteaseCloudMusicApiEnhanced / Netease Audio Fingerprint (MIT)
+  See desktop/src/main/resources/parity/legal/NeteaseAPI-LICENSE.txt and
+  desktop/src/main/resources/parity/legal/NeteaseAudioFingerprint-NOTICE.txt
+- BeatNet (MIT)
+  See desktop/src/main/resources/parity/legal/BeatNet-NOTICE.md
+- OpenJTalk / MeCab (Modified BSD License)
+  https://github.com/r9y9/open_jtalk
+- Qishui API
+  See desktop/src/main/resources/legal/qishui-api-LICENSE.txt
+- Kotlin Multiplatform, kotlinx.coroutines, Compose Multiplatform, OkHttp,
+  JNA, SQLite JDBC, ONNX Runtime, NewPipeExtractor, Librespot
+  Used under their respective open-source licenses (Apache-2.0 / MIT / GPLv3).

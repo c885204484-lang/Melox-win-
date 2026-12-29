@@ -237,16 +237,26 @@ object MeloXAutoMixPlanner {
 object MeloXAutoMixEnvelope {
     data class Gains(val outgoing: Float, val incoming: Float)
 
-    fun gains(progress: Double, curve: MeloXAutoMixFadeCurve): Gains {
+    fun gains(progress: Double, curve: MeloXAutoMixFadeCurve): Gains =
+        Gains(outgoingGain(progress, curve), incomingGain(progress, curve))
+
+    fun outgoingGain(progress: Double, curve: MeloXAutoMixFadeCurve): Float {
         val p = progress.coerceIn(0.0, 1.0)
         val smooth = p * p * (3.0 - 2.0 * p)
         return when (curve) {
-            MeloXAutoMixFadeCurve.EqualPower -> Gains(
-                outgoing = cos(smooth * PI / 2.0).toFloat(),
-                incoming = sin(smooth * PI / 2.0).toFloat(),
-            )
-            MeloXAutoMixFadeCurve.Smooth -> Gains((1.0 - smooth).toFloat(), smooth.toFloat())
-            MeloXAutoMixFadeCurve.Linear -> Gains((1.0 - p).toFloat(), p.toFloat())
+            MeloXAutoMixFadeCurve.EqualPower -> cos(smooth * PI / 2.0).toFloat()
+            MeloXAutoMixFadeCurve.Smooth -> (1.0 - smooth).toFloat()
+            MeloXAutoMixFadeCurve.Linear -> (1.0 - p).toFloat()
+        }
+    }
+
+    fun incomingGain(progress: Double, curve: MeloXAutoMixFadeCurve): Float {
+        val p = progress.coerceIn(0.0, 1.0)
+        val smooth = p * p * (3.0 - 2.0 * p)
+        return when (curve) {
+            MeloXAutoMixFadeCurve.EqualPower -> sin(smooth * PI / 2.0).toFloat()
+            MeloXAutoMixFadeCurve.Smooth -> smooth.toFloat()
+            MeloXAutoMixFadeCurve.Linear -> p.toFloat()
         }
     }
 

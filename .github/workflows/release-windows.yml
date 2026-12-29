@@ -1,0 +1,151 @@
+name: Release Windows Portable
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without v prefix (e.g. 1.0.2)'
+        required: true
+        type: string
+      notes:
+        description: 'Release notes summary (optional)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 0
+
+      - name: Resolve release version and tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "${{ inputs.version }}".Trim().TrimStart('v', 'V')
+            $tag = "v$ver"
+          } else {
+            $tag = "${{ github.ref_name }}".Trim()
+            $ver = $tag.TrimStart('v', 'V')
+          }
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid semantic version: $ver (expected X.Y.Z)"
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.1'
+
+      - name: Stamp build-info.properties
+        shell: pwsh
+        run: |
+          $content = "release.version=${{ steps.meta.outputs.version }}`ncommit=$env:GITHUB_SHA`n"
+          [System.IO.File]::WriteAllText("$pwd/desktop/src/main/resources/parity/build-info.properties", $content, [System.Text.UTF8Encoding]::new($false))
+
+      - name: Verify pinned upstream resources
+        run: python tools/verify_pinned_resources.py --sources --output desktop/build/verification/source-pinned-resources.json
+
+      - name: Run unit tests
+        run: gradle :shared:desktopTest :desktop:desktopTest "-Pmelox.version=${{ steps.meta.outputs.version }}" --console=plain
+
+      - name: Build slim Windows portable bundle (no Linux binaries, external ffmpeg.exe)
+        run: gradle :desktop:preparePortableBundle "-Pmelox.version=${{ steps.meta.outputs.version }}" -PmeloxPortableExternalDecoder=true --console=plain
+
+      - name: Package portable ZIP, SHA256SUMS and release-manifest.json
+        id: pkg
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $bundleRoot = Resolve-Path "desktop/build/releases/MeloX-Desktop"
+          $outDir = "desktop/build/release-assets"
+          New-Item -ItemType Directory -Force $outDir | Out-Null
+          $zipName = "MeloX-Desktop-Windows-$ver.zip"
+          $zipPath = Join-Path (Resolve-Path $outDir) $zipName
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          Compress-Archive -Path $bundleRoot -DestinationPath $zipPath -CompressionLevel Optimal
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName`n" | Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Encoding ascii -NoNewline
+
+          $repo = "${{ github.repository }}"
+          $notesInput = "${{ inputs.notes }}".Trim()
+          if ([string]::IsNullOrWhiteSpace($notesInput)) {
+            $notesInput = "MeloX Windows $tag 正式发布（瘦身便携包，支持国内免翻墙一键自动更新，保留 .melox 本地数据）。"
+          }
+          $manifest = [ordered]@{
+            version     = $ver
+            tag         = $tag
+            publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            notes       = $notesInput
+            pageUrl     = "https://github.com/$repo/releases/tag/$tag"
+            windows     = [ordered]@{
+              assetName   = $zipName
+              downloadUrl = "https://github.com/$repo/releases/download/$tag/$zipName"
+              sha256      = $hash
+            }
+          }
+          $manifestJson = ($manifest | ConvertTo-Json -Depth 4) + "`n"
+          [System.IO.File]::WriteAllText("$pwd/$outDir/release-manifest.json", $manifestJson, [System.Text.UTF8Encoding]::new($false))
+          [System.IO.File]::WriteAllText("$pwd/release-manifest.json", $manifestJson, [System.Text.UTF8Encoding]::new($false))
+
+          "zip_path=$zipPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Update release-manifest.json on main for mirror auto-discovery
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          Copy-Item "desktop/build/release-assets/release-manifest.json" "release-manifest.json" -Force
+          git add release-manifest.json
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "chore(release): update release-manifest.json for ${{ steps.meta.outputs.tag }} [skip ci]"
+            git push origin main
+          }
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $zipName = "${{ steps.pkg.outputs.zip_name }}"
+          $sha = "${{ steps.pkg.outputs.sha256 }}"
+          $body = @"
+          ## MeloX Windows $tag
+
+          - 便携免安装包：`$zipName`
+          - SHA-256：`$sha`
+          - 解压直接运行 `MeloX-Desktop.exe`；旧版用户可在软件内 **关于 → 检查更新** 一键免翻墙自动更新，用户数据保存在 `%USERPROFILE%\.melox` 不会丢失。
+          - 本项目由 `MeloX-Third/MeloX-Windows` 二次开发，遵循 GNU GPLv3 开源协议（随包附带 `LICENSE` 与 `THIRD_PARTY_NOTICES.txt`）。
+          "@
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "desktop/build/release-assets/$zipName" "desktop/build/release-assets/SHA256SUMS.txt" "desktop/build/release-assets/release-manifest.json" --clobber
+          } else {
+            gh release create $tag "desktop/build/release-assets/$zipName" "desktop/build/release-assets/SHA256SUMS.txt" "desktop/build/release-assets/release-manifest.json" --title "MeloX Windows $tag" --notes $body
+          }

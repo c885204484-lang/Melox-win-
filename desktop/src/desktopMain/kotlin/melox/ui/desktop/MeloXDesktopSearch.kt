@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.capsule.ContinuousRoundedRectangle
 import melox.model.SearchSong
 import melox.music.model.MusicTrack
 import melox.music.provider.MeloXLegacyUiBridge
@@ -37,6 +39,7 @@ import melox.search.DesktopSearchCopy
 import androidx.compose.ui.text.style.TextOverflow
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
+import melox.ui.theme.MeloXColors
 import melox.ui.theme.MeloXDesktopTextFontFamily
 import melox.ui.screens.MeloXBrowseArtworkImage
 import kotlin.math.floor
@@ -87,21 +90,21 @@ internal fun MeloXDesktopSearchScaffold(
                 // A sole catalog scope is not a choice. The active-source picker below already names it.
                 if (searchCopy.libraryAvailable) DesktopSearchScope(searchCopy, onScope)
             }
-            HorizontalDivider(thickness = .5.dp)
+            HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
             if (sourcePicker != null || extensions != null) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (sourcePicker != null) Box(Modifier.weight(1f)) { sourcePicker() }
                     extensions?.invoke()
                 }
-                HorizontalDivider(thickness = .5.dp)
+                HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
             }
             if (sourceFailures.isNotEmpty()) Text(sourceFailures.joinToString("；"),
                 modifier = Modifier.fillMaxWidth().testTag("desktop-search-source-failures").padding(horizontal = 34.dp, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             if (query.isNotEmpty()) {
                 DesktopSearchKindPicker(kinds, kind, onKind)
-                HorizontalDivider(thickness = .5.dp)
+                HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
             }
             localSearchPager?.invoke()
             Box(Modifier.weight(1f)) {
@@ -136,33 +139,39 @@ private fun DesktopSearchField(value: String, onChange: (String) -> Unit, onSubm
     var focused by remember { mutableStateOf(false) }
     var suggestionsDismissed by remember(value) { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val colors = MaterialTheme.colorScheme
+    val accent = MeloXColors.appleAccent()
     Box {
-        Row(Modifier.width(332.dp).height(36.dp).clip(CircleShape)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .07f)).padding(horizontal = 13.dp),
+        Row(Modifier.width(344.dp).height(36.dp).clip(CircleShape)
+            .background(colors.onSurface.copy(alpha = if (focused) .085f else .06f))
+            .border(if (focused) 1.dp else 0.5.dp, if (focused) accent.copy(alpha = .68f) else colors.onSurface.copy(alpha = .12f), CircleShape)
+            .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MeloXSymbolIcon(MeloXSymbol.Search, size = 13, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
+            MeloXSymbolIcon(MeloXSymbol.Search, size = 13, color = if (focused) accent else colors.onSurface.copy(alpha = .52f))
             BasicTextField(value, onChange, singleLine = true,
                 modifier = Modifier.weight(1f).testTag("search-query").onFocusChanged { focused = it.isFocused },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
                 textStyle = LocalTextStyle.current,
+                cursorBrush = SolidColor(accent),
                 decorationBox = { inner -> Box { if (value.isEmpty()) Text(placeholder, Modifier.testTag("desktop-search-placeholder"),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f), fontSize = 13.sp); inner() } })
+                    color = colors.onSurface.copy(alpha = .42f), fontSize = 13.sp); inner() } })
         }
         if (focused && !suggestionsDismissed && suggestions.isNotEmpty()) {
             androidx.compose.ui.window.Popup(alignment = Alignment.TopStart,
-                offset = IntOffset(0, with(density) { 40.dp.roundToPx() }),
+                offset = IntOffset(0, with(density) { 42.dp.roundToPx() }),
                 onDismissRequest = { suggestionsDismissed = true },
                 properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
-                Surface(Modifier.width(332.dp).testTag("desktop-search-suggestions"), shape = RoundedCornerShape(8.dp),
-                    shadowElevation = 6.dp, border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .18f))) {
-                    Column(Modifier.heightIn(max = 260.dp).desktopVerticalScroll().padding(vertical = 4.dp)) {
+                Surface(Modifier.width(344.dp).testTag("desktop-search-suggestions"), shape = ContinuousRoundedRectangle(12.dp),
+                    color = colors.surface,
+                    shadowElevation = 12.dp, border = androidx.compose.foundation.BorderStroke(.5.dp, colors.onSurface.copy(alpha = .16f))) {
+                    Column(Modifier.heightIn(max = 260.dp).desktopVerticalScroll().padding(vertical = 6.dp)) {
                         suggestions.forEachIndexed { index, suggestion ->
-                            Row(Modifier.fillMaxWidth().heightIn(min = 26.dp).testTag("desktop-search-suggestion:$index")
+                            Row(Modifier.fillMaxWidth().heightIn(min = 28.dp).testTag("desktop-search-suggestion:$index")
                                 .clickable { suggestionsDismissed = true; onSuggestion(suggestion) }
-                                .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                                .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                MeloXSymbolIcon(MeloXSymbol.Search, size = 11, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f))
+                                MeloXSymbolIcon(MeloXSymbol.Search, size = 11, color = colors.onSurface.copy(alpha = .5f))
                                 Text(suggestion, fontSize = 13.sp)
                             }
                         }
@@ -175,16 +184,21 @@ private fun DesktopSearchField(value: String, onChange: (String) -> Unit, onSubm
 
 @Composable
 private fun DesktopSearchScope(copy: DesktopSearchCopy, onScope: (Boolean) -> Unit) {
-    Row(Modifier.width(236.dp).height(26.dp).clip(RoundedCornerShape(6.dp))
-        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .07f)).padding(2.dp)) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.width(236.dp).height(28.dp).clip(ContinuousRoundedRectangle(8.dp))
+        .background(colors.onSurface.copy(alpha = .065f))
+        .border(0.5.dp, colors.onSurface.copy(alpha = .09f), ContinuousRoundedRectangle(8.dp))
+        .padding(2.dp)) {
         val catalog = false to copy.catalogLabel
         val scopes = if (copy.libraryAvailable) listOf(catalog, true to desktopString("ui.navigation.library")) else listOf(catalog)
         scopes.forEach { (value, label) ->
-            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
-                .background(if (value == copy.librarySelected) MaterialTheme.colorScheme.surface else Color.Transparent)
+            val selected = value == copy.librarySelected
+            Box(Modifier.weight(1f).fillMaxHeight().clip(ContinuousRoundedRectangle(6.dp))
+                .background(if (selected) colors.surface else Color.Transparent)
+                .then(if (selected) Modifier.border(0.5.dp, colors.onSurface.copy(alpha = .12f), ContinuousRoundedRectangle(6.dp)) else Modifier)
                 .clickable { onScope(value) }.testTag("desktop-search-scope:${if (value) "library" else "catalog"}")
                 .padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                Text(label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -192,15 +206,21 @@ private fun DesktopSearchScope(copy: DesktopSearchCopy, onScope: (Boolean) -> Un
 
 @Composable
 private fun DesktopSearchKindPicker(kinds: List<MeloXSearchKind>, selected: MeloXSearchKind, onKind: (MeloXSearchKind) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 16.dp)) {
-        Row(Modifier.widthIn(max = 520.dp).fillMaxWidth().height(26.dp).clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f)).padding(2.dp)) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 14.dp)) {
+        Row(Modifier.widthIn(max = 520.dp).fillMaxWidth().height(28.dp).clip(ContinuousRoundedRectangle(8.dp))
+            .background(colors.onSurface.copy(alpha = .06f))
+            .border(0.5.dp, colors.onSurface.copy(alpha = .09f), ContinuousRoundedRectangle(8.dp))
+            .padding(2.dp)) {
             kinds.forEach { kind ->
-                Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
-                    .background(if (kind == selected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                val active = kind == selected
+                Box(Modifier.weight(1f).fillMaxHeight().clip(ContinuousRoundedRectangle(6.dp))
+                    .background(if (active) colors.surface else Color.Transparent)
+                    .then(if (active) Modifier.border(0.5.dp, colors.onSurface.copy(alpha = .12f), ContinuousRoundedRectangle(6.dp)) else Modifier)
                     .clickable { onKind(kind) }.testTag("search-kind-${kind.name.lowercase()}"), contentAlignment = Alignment.Center) {
                     Text(if (kind == MeloXSearchKind.Users) desktopPeopleLabel()
-                        else desktopString("ui.search.kind.${kind.name.lowercase()}"), fontSize = 12.sp, maxLines = 1)
+                        else desktopString("ui.search.kind.${kind.name.lowercase()}"),
+                        fontSize = 12.sp, fontWeight = if (active) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
                 }
             }
         }

@@ -41,12 +41,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -54,6 +57,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -114,6 +118,8 @@ fun MeloXNowPlayingScreen(
     onOpenPlaybackSettings: () -> Unit,
     navState: MeloXNavState? = null,
     onDismiss: (() -> Unit)? = null,
+    immersiveFullscreen: Boolean = false,
+    onEnterImmersive: (() -> Unit)? = null,
     onSeekCollapse: (suspend (Float) -> Unit)? = null,
     onSettleCollapse: (suspend (Boolean) -> Unit)? = null,
     playerExpanded: Boolean = true,
@@ -124,9 +130,7 @@ fun MeloXNowPlayingScreen(
 ) {
     val player = livePlayer()
     val playerState by melox.playback.MeloXPlaybackOutput.state.collectAsState()
-    val playerProgress by melox.playback.MeloXPlaybackOutput.progress.collectAsState()
     val currentTrack by AudioPlayer.currentTrack.collectAsState()
-    val durationMs by melox.playback.MeloXPlaybackOutput.durationMs.collectAsState()
     val track = currentTrack ?: return
 
     val rememberPage = MeloXSettingsPreferences.boolean("playback_remember_page", true)
@@ -156,6 +160,8 @@ fun MeloXNowPlayingScreen(
     )
     val actionQueue = if (queuedSong != null) queueSnapshot.songs else listOf(actionSong)
     var showActions by remember { mutableStateOf(false) }
+    var showSing by remember { mutableStateOf(false) }
+    var showSoundProfile by remember { mutableStateOf(false) }
     var showLyricSelection by remember(track.id) { mutableStateOf(false) }
     var showQuality by remember { mutableStateOf(false) }
     var outputError by remember { mutableStateOf<String?>(null) }
@@ -209,86 +215,177 @@ fun MeloXNowPlayingScreen(
             )
         }
         val playerBackdrop = melox.ui.glass.rememberMeloXLayerBackdrop()
+        val menuBackdrop = melox.ui.glass.rememberMeloXLayerBackdrop()
         val mixBackground by melox.playback.MeloXAutoMixTransitionRuntime.state.collectAsState()
-        CompositionLocalProvider(melox.ui.glass.LocalMeloXLayerBackdrop provides null) {
-        MeloXPlayerBackdrop(
-            mode = MeloXSettingsRuntime.playerBackgroundMode,
-            lyricsPage = currentPage == 1,
-            artworkUrl = track.artworkUrl,
-            mixOutgoingArtworkUrl = mixBackground.outgoing?.artworkUrl.takeIf { mixBackground.active && !mixBackground.handedOff },
-            mixIncomingArtworkUrl = mixBackground.incoming?.artworkUrl.takeIf { mixBackground.active && !mixBackground.handedOff },
-            isPlaying = playerState.isPlaying,
-            mediaId = "${track.id.sourceId.value}:${track.id.value}",
-            reduceMotion = MeloXSettingsRuntime.reduceMotion,
-            modifier = Modifier.fillMaxSize().meloXRecordBackdrop(playerBackdrop),
-        )
-        }
+        var overlayRootOrigin by remember { mutableStateOf(Offset.Zero) }
+        var overlayContainerSize by remember { mutableStateOf(IntSize.Zero) }
+        var actionsAnchorRoot by remember { mutableStateOf<Rect?>(null) }
+        var singAnchorRoot by remember { mutableStateOf<Rect?>(null) }
+        var soundProfileAnchorRoot by remember { mutableStateOf<Rect?>(null) }
+        var desktopMenuMounted by remember { mutableStateOf(false) }
+        var singPopoverMounted by remember { mutableStateOf(false) }
+        var soundProfilePopoverMounted by remember { mutableStateOf(false) }
+        val recordDesktopMenuBackdrop = MeloXSettingsRuntime.desktopLayoutEnabled &&
+            (showActions || desktopMenuMounted || showSing || singPopoverMounted || showSoundProfile || soundProfilePopoverMounted)
 
-        CompositionLocalProvider(melox.ui.glass.LocalMeloXLayerBackdrop provides playerBackdrop) {
-            val classic = MeloXSettingsRuntime.playerShell == MeloXPlayerShell.Classic
-            Box(Modifier.fillMaxSize().padding(top = melox.ui.desktop.LocalMeloXCaptionInset.current)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onGloballyPositioned {
+                    overlayRootOrigin = it.positionInRoot()
+                    overlayContainerSize = it.size
+                },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (recordDesktopMenuBackdrop) Modifier.meloXRecordBackdrop(menuBackdrop) else Modifier),
+            ) {
+                CompositionLocalProvider(melox.ui.glass.LocalMeloXLayerBackdrop provides null) {
+                    MeloXPlayerBackdrop(
+                        mode = MeloXSettingsRuntime.playerBackgroundMode,
+                        lyricsPage = currentPage == 1,
+                        artworkUrl = track.artworkUrl,
+                        mixOutgoingArtworkUrl = mixBackground.outgoing?.artworkUrl.takeIf { mixBackground.active && !mixBackground.handedOff },
+                        mixIncomingArtworkUrl = mixBackground.incoming?.artworkUrl.takeIf { mixBackground.active && !mixBackground.handedOff },
+                        isPlaying = playerState.isPlaying,
+                        mediaId = "${track.id.sourceId.value}:${track.id.value}",
+                        reduceMotion = MeloXSettingsRuntime.reduceMotion,
+                        modifier = Modifier.fillMaxSize().meloXRecordBackdrop(playerBackdrop),
+                    )
+                }
+
+                CompositionLocalProvider(melox.ui.glass.LocalMeloXLayerBackdrop provides playerBackdrop) {
+                    val classic = MeloXSettingsRuntime.playerShell == MeloXPlayerShell.Classic
+                    Box(Modifier.fillMaxSize().padding(top = melox.ui.desktop.LocalMeloXCaptionInset.current)) {
+                        if (MeloXSettingsRuntime.desktopLayoutEnabled) {
+                            melox.ui.desktop.MeloXDesktopNowPlaying(
+                                track = track,
+                                onDismiss = { onDismiss?.invoke() ?: navState?.goBack() },
+                                onActions = {
+                                    showQuality = false
+                                    showSing = false
+                                    showSoundProfile = false
+                                    showActions = !showActions
+                                },
+                                actionsVisible = showActions,
+                                onActionsAnchor = { actionsAnchorRoot = it },
+                                onSing = {
+                                    showQuality = false
+                                    showActions = false
+                                    showSoundProfile = false
+                                    showSing = !showSing
+                                },
+                                singVisible = showSing,
+                                onSingAnchor = { singAnchorRoot = it },
+                                onSoundProfile = {
+                                    showQuality = false
+                                    showActions = false
+                                    showSing = false
+                                    showSoundProfile = !showSoundProfile
+                                },
+                                soundProfileVisible = showSoundProfile,
+                                onSoundProfileAnchor = { soundProfileAnchorRoot = it },
+                                immersiveFullscreen = immersiveFullscreen,
+                                onEnterImmersive = onEnterImmersive,
+                            )
+                        } else if (!classic) {
+                            val playerProgress by melox.playback.MeloXPlaybackOutput.progress.collectAsState()
+                            val durationMs by melox.playback.MeloXPlaybackOutput.durationMs.collectAsState()
+                            MeloXIOSPlayerScene(
+                                track = track,
+                                sourceColor = sourceColor,
+                                isPlaying = playerState.isPlaying,
+                                playerProgress = playerProgress,
+                                durationMs = durationMs.takeIf { it > 0L } ?: track.durationMs ?: 0L,
+                                page = currentPage,
+                                onPage = ::selectPage,
+                                onDismiss = { onDismiss?.invoke() ?: navState?.goBack() },
+                                onShowActions = { showQuality = false; showActions = true },
+                                onShowQuality = { showActions = false; showQuality = true },
+                                onShowOutput = showOutputSwitcher,
+                                onSeekCollapse = onSeekCollapse,
+                                onSettleCollapse = onSettleCollapse,
+                                expansion = expansion,
+                                player = player,
+                                sharedArtworkModifier = playerSharedElement(sharedTransitionScope, animatedVisibilityScope,
+                                    "${track.id.sourceId.value}:${track.id.value}"),
+                            )
+                        } else {
+                            val playerProgress by melox.playback.MeloXPlaybackOutput.progress.collectAsState()
+                            val durationMs by melox.playback.MeloXPlaybackOutput.durationMs.collectAsState()
+                            ClassicPlayerScene(
+                                track = track,
+                                sourceColor = sourceColor,
+                                isPlaying = playerState.isPlaying,
+                                playerProgress = playerProgress,
+                                durationMs = durationMs.takeIf { it > 0L } ?: track.durationMs ?: 0L,
+                                currentPage = currentPage,
+                                onPage = ::selectPage,
+                                onDismiss = { onDismiss?.invoke() ?: navState?.goBack() },
+                                onSeek = { value -> player?.seekTo((value * AudioPlayer.durationMs.value).toLong()) },
+                                onPrevious = { player?.previous() },
+                                onTogglePlay = { player?.togglePlay() },
+                                onNext = { player?.next() },
+                                player = player,
+                                modifier = Modifier.fillMaxSize(),
+                                actionSong = actionSong,
+                                actionQueue = actionQueue,
+                                showActions = showActions,
+                                onShowActions = { showActions = true },
+                                onDismissActions = { showActions = false },
+                                onShowOutput = showOutputSwitcher,
+                                onShowQuality = { showActions = false; showQuality = true },
+                            )
+                        }
+                    }
+                    if (!classic && !MeloXSettingsRuntime.desktopLayoutEnabled) {
+                        MeloXSongActionsOverlay(
+                            song = actionSong,
+                            queue = actionQueue,
+                            visible = showActions,
+                            onDismiss = { showActions = false },
+                            fromPlayer = true,
+                            onSelectLyrics = { showLyricSelection = true },
+                            onSelectQuality = { showActions = false; showQuality = true },
+                            onSelectOutput = { showActions = false; showOutputSwitcher() },
+                        )
+                    }
+                }
+            }
+
             if (MeloXSettingsRuntime.desktopLayoutEnabled) {
-                melox.ui.desktop.MeloXDesktopNowPlaying(track,
-                    onDismiss = { onDismiss?.invoke() ?: navState?.goBack() },
-                    onActions = { showQuality = false; showActions = true }, actionsVisible = showActions)
-            } else if (!classic) {
-                MeloXIOSPlayerScene(
-                    track = track,
-                    sourceColor = sourceColor,
-                    isPlaying = playerState.isPlaying,
-                    playerProgress = playerProgress,
-                    durationMs = durationMs.takeIf { it > 0L } ?: track.durationMs ?: 0L,
-                    page = currentPage,
-                    onPage = ::selectPage,
-                    onDismiss = { onDismiss?.invoke() ?: navState?.goBack() },
-                    onShowActions = { showQuality = false; showActions = true },
-                    onShowQuality = { showActions = false; showQuality = true },
-                    onShowOutput = showOutputSwitcher,
-                    onSeekCollapse = onSeekCollapse,
-                    onSettleCollapse = onSettleCollapse,
-                    expansion = expansion,
-                    player = player,
-                    sharedArtworkModifier = playerSharedElement(sharedTransitionScope, animatedVisibilityScope,
-                        "${track.id.sourceId.value}:${track.id.value}"),
-                )
-            } else {
-                ClassicPlayerScene(
-                    track = track,
-                    sourceColor = sourceColor,
-                    isPlaying = playerState.isPlaying,
-                    playerProgress = playerProgress,
-                    durationMs = durationMs.takeIf { it > 0L } ?: track.durationMs ?: 0L,
-                    currentPage = currentPage,
-                    onPage = ::selectPage,
-                    onDismiss = { onDismiss?.invoke() ?: navState?.goBack() },
-                    onSeek = { value -> player?.seekTo((value * AudioPlayer.durationMs.value).toLong()) },
-                    onPrevious = { player?.previous() },
-                    onTogglePlay = { player?.togglePlay() },
-                    onNext = { player?.next() },
-                    player = player,
-                    modifier = Modifier.fillMaxSize(),
-                    actionSong = actionSong,
-                    actionQueue = actionQueue,
-                    showActions = showActions,
-                    onShowActions = { showActions = true },
-                    onDismissActions = { showActions = false },
-                    onShowOutput = showOutputSwitcher,
-                    onShowQuality = { showActions = false; showQuality = true },
-                )
-            }
-
-            }
-            if (!classic || MeloXSettingsRuntime.desktopLayoutEnabled) {
-                MeloXSongActionsOverlay(
-                    song = actionSong,
-                    queue = actionQueue,
-                    visible = showActions,
-                    onDismiss = { showActions = false },
-                    fromPlayer = true,
-                    onSelectLyrics = { showLyricSelection = true },
-                    onSelectQuality = { showActions = false; showQuality = true },
-                    onSelectOutput = { showActions = false; showOutputSwitcher() },
-                )
+                val anchorInOverlay = actionsAnchorRoot?.translate(-overlayRootOrigin.x, -overlayRootOrigin.y)
+                val singAnchorInOverlay = singAnchorRoot?.translate(-overlayRootOrigin.x, -overlayRootOrigin.y)
+                val soundAnchorInOverlay = soundProfileAnchorRoot?.translate(-overlayRootOrigin.x, -overlayRootOrigin.y)
+                CompositionLocalProvider(
+                    melox.ui.glass.LocalMeloXLayerBackdrop provides (if (recordDesktopMenuBackdrop) menuBackdrop else playerBackdrop),
+                ) {
+                    melox.ui.desktop.MeloXDesktopPlayerLiquidMenu(
+                        song = actionSong,
+                        visible = showActions,
+                        anchorRectInOverlay = anchorInOverlay,
+                        containerSize = overlayContainerSize,
+                        onDismiss = { showActions = false },
+                        onMountedChanged = { desktopMenuMounted = it },
+                        onSelectLyrics = { showLyricSelection = true },
+                        onSelectQuality = { showActions = false; showQuality = true },
+                        onSelectOutput = { showActions = false; showOutputSwitcher() },
+                    )
+                    melox.ui.desktop.MeloXDesktopPlayerSingPopover(
+                        visible = showSing,
+                        anchorRectInOverlay = singAnchorInOverlay,
+                        onDismiss = { showSing = false },
+                        onMountedChanged = { singPopoverMounted = it },
+                    )
+                    melox.ui.desktop.MeloXDesktopSoundProfilePopover(
+                        visible = showSoundProfile,
+                        anchorRectInOverlay = soundAnchorInOverlay,
+                        onDismiss = { showSoundProfile = false },
+                        onMountedChanged = { soundProfilePopoverMounted = it },
+                        alwaysDarkGlass = true,
+                    )
+                }
             }
         }
         CompositionLocalProvider(melox.ui.glass.LocalMeloXLayerBackdrop provides playerBackdrop) {
@@ -800,9 +897,12 @@ internal fun VolumeSection(player: MeloXDesktopPlayer?) {
             onValueChange = {
                 dragging = true
                 volume = it.coerceIn(0f, 1f)
-                player?.setVolume(volume)
+                player?.setVolume(volume, persist = false)
             },
-            onValueChangeFinished = { dragging = false },
+            onValueChangeFinished = {
+                dragging = false
+                player?.setVolume(volume, persist = true)
+            },
             valueRange = 0f..1f,
             modifier = Modifier.weight(1f).height(32.dp),
             thumb = {

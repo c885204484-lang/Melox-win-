@@ -79,7 +79,7 @@ class KugouRankingClient(
             .takeIf { it > 0 }
         val artwork = kugouArtworkUrl(item)
         val artists = singer
-            .split(Regex("\\s*(?:、|/|&|,|;|；)\\s*"))
+            .split(KugouArtistSplitRegex)
             .map(String::trim)
             .filter(String::isNotBlank)
             .ifEmpty { listOf("未知歌手") }
@@ -96,9 +96,9 @@ class KugouRankingClient(
                 )
             },
             artworkUrl = artwork,
-            durationMs = audio?.let { firstLong(it, "duration_128", "duration_320", "duration_flac", "duration_high") }?.takeIf { it > 0 }
-                ?: deprecated?.let { firstLong(it, "duration") }?.takeIf { it > 0 }
-                ?: firstLong(item, "Duration", "duration", "time_length").takeIf { it > 0 }?.times(1_000L),
+            durationMs = audio?.let { kugouDirectPositiveLong(it, "duration_128", "duration_320", "duration_flac", "duration_high") }?.let(::normalizeKugouDurationMs)
+                ?: deprecated?.let { kugouDirectPositiveLong(it, "duration") }?.let(::normalizeKugouDurationMs)
+                ?: kugouTrackNodeDurationMs(item),
             providerMetadata = ProviderTrackMetadata.Kugou(
                 hash = hash,
                 albumAudioId = albumAudioId,

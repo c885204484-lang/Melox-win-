@@ -1,59 +1,42 @@
 package melox.ui.desktop
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import melox.playback.PlaybackCommands
+import melox.ui.glass.MeloXLiquidSlider
 
-/** Same player volume endpoint, with the reference's mini white slider skin. */
+/** Full-screen Now Playing volume slider using the app's unified compact Liquid Glass optics. */
 @Composable
 internal fun DesktopPlayerVolume(volume: Float) {
     val dlna by melox.dlna.DlnaSession.state.collectAsState()
     val enabled = dlna.device == null || dlna.device?.rendering != null
-    var transient by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(enabled) { if (!enabled) transient = null }
-    fun update(x: Float, width: Float, inset: Float) {
-        val value = ((x - inset) / (width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
-        transient = value
-        PlaybackCommands.playerController()?.setVolume(value)
-    }
-    val fraction = transient ?: volume
-    Canvas(Modifier.width(130.dp).height(22.dp).testTag("desktop-full-volume").semantics {
-        contentDescription = desktopString("ui.player.volume")
-        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-        if (enabled) setProgress { PlaybackCommands.playerController()?.setVolume(it.coerceIn(0f, 1f)); true }
-        else disabled()
-    }.pointerInput(enabled) {
-        if (!enabled) return@pointerInput
-        detectTapGestures { update(it.x, size.width.toFloat(), 5.dp.toPx()); transient = null }
-    }.pointerInput(enabled) {
-        if (!enabled) return@pointerInput
-        detectDragGestures(onDragStart = { update(it.x, size.width.toFloat(), 5.dp.toPx()) },
-            onDragEnd = { transient = null }, onDragCancel = { transient = null }) { change, _ ->
-            change.consume(); update(change.position.x, size.width.toFloat(), 5.dp.toPx())
+    fun applyVolume(raw: Float, persist: Boolean) {
+        val clamped = raw.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
+        val controller = PlaybackCommands.playerController()
+        if (controller != null) {
+            controller.setVolume(clamped, persist = persist)
+        } else {
+            melox.player.AudioPlayer.setVolume(clamped)
+            if (persist) melox.playback.MeloXPlaybackModePreferences.setVolume(clamped)
         }
-    }) {
-        val inset = 5.dp.toPx()
-        val track = size.width - inset * 2
-        val height = 4.dp.toPx()
-        val top = (size.height - height) / 2
-        drawRoundRect(Color.White.copy(alpha = .10f), Offset(inset, top), Size(track, height), CornerRadius(height / 2))
-        drawRoundRect(Color.White.copy(alpha = if (enabled) 1f else .35f), Offset(inset, top), Size(track * fraction, height), CornerRadius(height / 2))
-        val thumbWidth = 16.dp.toPx()
-        val thumbHeight = 12.dp.toPx()
-        drawRoundRect(Color(0xFFE4E5E8).copy(alpha = if (enabled) 1f else .35f), Offset(inset + track * fraction - thumbWidth / 2, (size.height - thumbHeight) / 2),
-            Size(thumbWidth, thumbHeight), CornerRadius(thumbHeight / 2))
     }
+    MeloXLiquidSlider(
+        value = volume.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f,
+        onValueChange = { applyVolume(it, persist = true) },
+        onTransientValueChange = { applyVolume(it, persist = false) },
+        valueRange = 0f..1f,
+        modifier = Modifier.width(118.dp).height(28.dp).testTag("desktop-full-volume"),
+        contentDescription = desktopString("ui.player.volume"),
+        enabled = enabled,
+        compact = true,
+        activeTrackColor = Color.White.copy(alpha = 0.92f),
+        inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+    )
 }

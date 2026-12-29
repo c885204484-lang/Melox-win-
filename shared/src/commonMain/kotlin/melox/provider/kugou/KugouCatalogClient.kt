@@ -228,24 +228,24 @@ internal class KugouCatalogClient(
     }
 
     private fun parseTrack(item: JSONObject): MusicTrack? {
-        val hash = kugouFirstString(item, "hash", "Hash", "FileHash", "filehash", "audio_hash").uppercase()
+        if (isKugouTrackContainer(item)) return null
+        val hash = kugouTrackFieldString(item, "hash", "Hash", "FileHash", "filehash", "audio_hash").uppercase()
         if (hash.isBlank()) return null
         val (title, singer) = recoverKugouTrackText(
-            kugouFirstString(item, "audio_name", "AudioName", "SongName", "songname", "name", "FileName"),
+            kugouTrackFieldString(item, "audio_name", "AudioName", "SongName", "songname", "name", "FileName"),
             kugouSingerName(item, "author_name", "SingerName", "singername", "singer_name"),
         ).let { (value, artist) -> (value.ifBlank { "未知歌曲" }) to artist }
         val artists = singer
-            .split(Regex("\\s*(?:、|/|&|,|;|；)\\s*"))
+            .split(KugouArtistSplitRegex)
             .map(String::trim)
             .filter(String::isNotBlank)
             .ifEmpty { listOf("未知歌手") }
             .map { MusicArtistRef(name = it) }
-        val albumName = kugouFirstString(item, "album_name", "AlbumName", "albumname")
-        val albumId = kugouFirstString(item, "album_id", "AlbumID", "albumid").takeIf(String::isNotBlank)
+        val albumName = kugouTrackFieldString(item, "album_name", "AlbumName", "albumname")
+        val albumId = kugouTrackFieldString(item, "album_id", "AlbumID", "albumid").takeIf(String::isNotBlank)
         val artwork = kugouArtworkUrl(item)
-        val durationRaw = kugouFirstLong(item, "duration", "Duration", "time_length")
-        val durationMs = durationRaw.takeIf { it > 0 }?.let { if (it > 100_000L) it else it * 1_000L }
-        val albumAudioId = kugouFirstLong(item, "album_audio_id", "MixSongID", "mixsongid", "AlbumAudioID", "audio_id", "audioid")
+        val durationMs = kugouTrackNodeDurationMs(item)
+        val albumAudioId = kugouTrackFieldPositiveLong(item, "album_audio_id", "MixSongID", "mixsongid", "AlbumAudioID", "audio_id", "audioid")
             .takeIf { it > 0 }
         return MusicTrack(
             id = MusicResourceId(source, hash),

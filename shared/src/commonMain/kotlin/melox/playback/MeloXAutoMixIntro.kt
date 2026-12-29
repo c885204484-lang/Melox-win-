@@ -36,10 +36,17 @@ internal object MeloXAutoMixIntro {
     // No URL or pathname is persisted. Missing identity cannot prove a current opening.
     fun openingStamp(location: String): String? = runCatching {
         val path = localPath(location) ?: return@runCatching null
-        if (path.toRealPath() != path) return@runCatching null
+        val realPath = path.toRealPath()
+        if (realPath != path) return@runCatching null
         val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-        val fileKey = attrs.fileKey() ?: return@runCatching null
         if (!attrs.isRegularFile || attrs.size() <= 0) return@runCatching null
+        val fileKey = attrs.fileKey()?.toString() ?: run {
+            // Windows NIO BasicFileAttributes.fileKey() returns null on standard NTFS;
+            // fall back to a one-way SHA-256 hash of the canonical path so no pathname is persisted.
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(realPath.toString().toByteArray(StandardCharsets.UTF_8))
+            "win-" + digest.joinToString("") { "%02x".format(Locale.ROOT, it) }.take(24)
+        }
         listOf(fileKey, attrs.size(), attrs.lastModifiedTime(), attrs.creationTime()).joinToString("|")
     }.getOrNull()
 

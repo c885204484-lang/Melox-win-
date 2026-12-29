@@ -123,7 +123,11 @@ internal fun MeloXLanOutputPanel(visible: Boolean, onLocalOptions: () -> Unit, o
                 Spacer(Modifier.height(12.dp))
                 ProgressSection(progress, duration, seekEnabled = track != null) { player?.seekTo((it * duration).toLong()) }
                 Spacer(Modifier.height(18.dp))
-                Slider(volume, { player?.setVolume(it) }, enabled = dlna.device == null || dlna.device?.rendering != null,
+                Slider(
+                    value = volume,
+                    onValueChange = { player?.setVolume(it, persist = false) },
+                    onValueChangeFinished = { player?.setVolume(melox.playback.MeloXPlaybackOutput.volumeLevel.value, persist = true) },
+                    enabled = dlna.device == null || dlna.device?.rendering != null,
                     modifier = Modifier.fillMaxWidth().height(30.dp).testTag("lan-output-volume"),
                     thumb = { Spacer(Modifier.size(0.dp)) }, track = {
                         Box(Modifier.fillMaxWidth().height(30.dp).clip(androidx.compose.foundation.shape.CircleShape)

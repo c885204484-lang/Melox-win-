@@ -378,6 +378,7 @@ class MeloXDesktopPlayer internal constructor(
 
     private val items = mutableListOf<QueueEntry>()
     private var resolveJob: Job? = null
+    private var metadataEnrichJob: Job? = null
     private var mixJob: Job? = null
     private var smartJob: Job? = null
     private var smartAnalysisGeneration: Long? = null
@@ -392,7 +393,7 @@ class MeloXDesktopPlayer internal constructor(
     @Volatile private var generation = 0
     @Volatile private var actionRevision = 0
     private var pendingSeekMs: Long = 0L
-    private var volume: Float = 1f
+    private var volume: Float = MeloXPlaybackModePreferences.volume()
     private val failedEntries = mutableSetOf<String>()
     private val repreparedEntries = mutableSetOf<String>()
     private var awaitingAutoplay = false
@@ -665,6 +666,7 @@ class MeloXDesktopPlayer internal constructor(
         val song = entry.song
         val track = trackFor(song)
         AudioPlayer.selectTrack(track, pendingSeekMs, song.durationMs, loading = resolveAudio)
+        enrichCurrentTrackMetadataIfNeeded(entry, track, token)
         deferredRestore = !resolveAudio
         // A restored queue is paused. Publish its song/position immediately, but
         // defer provider URL resolution, FFmpeg/PCM buffers and recommendations
@@ -712,6 +714,91 @@ class MeloXDesktopPlayer internal constructor(
             artworkUrl = song.artworkUrl,
             durationMs = song.durationMs.takeIf { it > 0L },
         )
+
+    /** Hydrates missing cover art or duration on cold restore/playback without blocking audio. */
+    private fun enrichCurrentTrackMetadataIfNeeded(entry: QueueEntry, track: MusicTrack, token: Int) {
+        val missingArtwork = track.artworkUrl.isNullOrBlank()
+        val missingDuration = (track.durationMs ?: 0L) <= 0L
+        if (!missingArtwork && !missingDuration) return
+        if (!isOnline()) return
+        val source = track.id.sourceId.builtIn ?: return
+        if (source == MusicSource.Local) return
+        metadataEnrichJob?.cancel()
+        metadataEnrichJob = scope.launch {
+            val enriched = withContext(resolutionDispatcher) {
+                runCatching { hydrateTrackMetadata(entry.song, track, source) }.getOrNull()
+            } ?: return@launch
+            if (token != generation) return@launch
+            val currentIdx = items.indexOfFirst { it.entryId == entry.entryId }
+            if (currentIdx !in items.indices) return@launch
+            val existing = items[currentIdx]
+            val nextArtwork = existing.song.artworkUrl?.takeIf(String::isNotBlank) ?: enriched.artworkUrl
+            val nextDuration = existing.song.durationMs.takeIf { it > 0L } ?: (enriched.durationMs ?: 0L)
+            val nextAlbum = existing.song.album.ifBlank { enriched.album?.name.orEmpty() }
+            val nextProviderTrack = existing.song.providerTrack?.copy(
+                artworkUrl = existing.song.providerTrack.artworkUrl?.takeIf(String::isNotBlank) ?: enriched.artworkUrl,
+                durationMs = existing.song.providerTrack.durationMs?.takeIf { it > 0L } ?: enriched.durationMs,
+                album = existing.song.providerTrack.album?.let { existingAlbum ->
+                    if (existingAlbum.artworkUrl.isNullOrBlank() && !nextArtwork.isNullOrBlank()) existingAlbum.copy(artworkUrl = nextArtwork) else existingAlbum
+                } ?: enriched.album,
+            )
+            if (nextArtwork == existing.song.artworkUrl && nextDuration == existing.song.durationMs && nextAlbum == existing.song.album) {
+                return@launch
+            }
+            val updatedSong = existing.song.copy(
+                artworkUrl = nextArtwork,
+                durationMs = nextDuration,
+                album = nextAlbum,
+                providerTrack = nextProviderTrack,
+            )
+            items[currentIdx] = existing.copy(song = updatedSong)
+            if (currentIdx == currentMediaItemIndex) {
+                AudioPlayer.updateTrackMetadata(trackFor(updatedSong))
+            }
+            PlaybackCommands.publishQueue(this@MeloXDesktopPlayer)
+        }
+    }
+
+    private suspend fun hydrateTrackMetadata(song: SearchSong, track: MusicTrack, source: MusicSource): MusicTrack? {
+        return when (source) {
+            MusicSource.Kugou, MusicSource.KugouLite -> {
+                melox.provider.kugou.enrichKugouTrackMetadata(track)?.takeIf {
+                    !it.artworkUrl.isNullOrBlank() || (it.durationMs ?: 0L) > 0L
+                } ?: run {
+                    ProviderPlaybackRuntime.initialize()
+                    val provider = ProviderPlaybackRuntime.registryOrNull()?.get(track.id.sourceId) as? melox.music.provider.SearchCapability
+                        ?: return null
+                    val query = listOf(track.title, track.artistText).filter(String::isNotBlank).joinToString(" ")
+                    if (query.isBlank()) return null
+                    val matches = provider.searchSongs(query, page = 1, pageSize = 8).items
+                    matches.firstOrNull { it.id.value.equals(track.id.value, ignoreCase = true) }
+                        ?: matches.firstOrNull { it.title.equals(track.title, ignoreCase = true) && !it.artworkUrl.isNullOrBlank() }
+                }
+            }
+            MusicSource.Netease -> {
+                val songId = song.neteaseSongId ?: track.id.value.toLongOrNull() ?: return null
+                val detail = melox.library.NeteaseLibraryClient(cookieProvider = { PlaybackAccountStore.neteaseCookie() })
+                    .songDetailsBlocking(listOf(songId)).firstOrNull() ?: return null
+                track.copy(
+                    artworkUrl = detail.artworkUrl?.takeIf(String::isNotBlank) ?: track.artworkUrl,
+                    durationMs = detail.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                    album = track.album ?: detail.album.takeIf(String::isNotBlank)?.let {
+                        melox.music.model.MusicAlbumRef(name = it, artworkUrl = detail.artworkUrl)
+                    },
+                )
+            }
+            else -> {
+                ProviderPlaybackRuntime.initialize()
+                val provider = ProviderPlaybackRuntime.registryOrNull()?.get(track.id.sourceId) as? melox.music.provider.SearchCapability
+                    ?: return null
+                val query = listOf(track.title, track.artistText).filter(String::isNotBlank).joinToString(" ")
+                if (query.isBlank()) return null
+                val matches = provider.searchSongs(query, page = 1, pageSize = 5).items
+                matches.firstOrNull { it.id == track.id }
+                    ?: matches.firstOrNull { it.title.equals(track.title, ignoreCase = true) && !it.artworkUrl.isNullOrBlank() }
+            }
+        }
+    }
 
     private suspend fun resolveRequest(entry: QueueEntry) = withContext(resolutionDispatcher) { resolutionOverride?.invoke(entry) ?: resolve(entry) }
 
@@ -965,9 +1052,13 @@ class MeloXDesktopPlayer internal constructor(
         val active = PlaybackCommands.playerController() == this
         if (active) melox.recommendation.LocalRecommendationStore.fencePlaybackCallbacks()
         personalizationEvents.cancel()
-        if (active) persistSnapshot()
+        if (active) {
+            MeloXPlaybackModePreferences.setVolume(AudioPlayer.volumeLevel.value)
+            persistSnapshot()
+        }
         generation += 1
         resolveJob?.cancel()
+        metadataEnrichJob?.cancel()
         cancelMix(); smartJob?.cancel(); smartQueue.reset()
         positionJob.cancel()
         maintenanceJob.cancel()
@@ -1135,9 +1226,10 @@ class MeloXDesktopPlayer internal constructor(
         } else { smartJob?.cancel(); smartAnalysisGeneration = null }
     }
 
-    fun setVolume(level: Float) {
+    fun setVolume(level: Float, persist: Boolean = true) {
         if (melox.dlna.DlnaSession.active) { melox.dlna.DlnaSession.changeVolume(level); return }
-        volume = level.coerceIn(0f, 1f)
+        volume = level.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: volume
+        if (persist) MeloXPlaybackModePreferences.setVolume(volume)
         AudioPlayer.setVolume(volume)
     }
 

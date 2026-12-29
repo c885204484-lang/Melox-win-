@@ -159,12 +159,14 @@ object MeloXSettingsPreferences {
     }
 
     fun setFloat(key: String, value: Float) {
+        if (!value.isFinite()) return
         prefs().putFloat(key, value)
         if (key.startsWith("equalizer_")) melox.playback.MeloXEqualizerSettings.refresh()
         when (key) {
             "player_flowing_speed" -> MeloXSettingsRuntime.flowingLightSpeed = value.coerceIn(.25f, 2f)
             "player_flowing_saturation" -> MeloXSettingsRuntime.flowingLightSaturation = value.coerceIn(0f, 2f)
             "player_flowing_brightness" -> MeloXSettingsRuntime.flowingLightBrightness = value.coerceIn(.4f, 1.6f)
+            "appearance_liquid_glass_opacity" -> MeloXSettingsRuntime.liquidGlassOpacity = value.coerceIn(0.35f, 0.92f)
             "lyrics_font_scale" -> MeloXSettingsRuntime.lyricFontScale = value.coerceIn(.8f, 1.25f)
             "lyrics_focus_position" -> MeloXSettingsRuntime.lyricFocusPosition = value.coerceIn(.05f, .8f)
             "lyrics_spacing_scale" -> MeloXSettingsRuntime.lyricSpacingScale = value.coerceIn(.7f, 1.5f)
@@ -205,6 +207,7 @@ object MeloXSettingsPreferences {
             "lyrics_skyline_ambient_drift" -> MeloXSettingsRuntime.skylineAmbientDrift = value.coerceIn(0f, 2f)
             "lyrics_text_pv_motion_intensity" -> MeloXSettingsRuntime.textPVMotionIntensity = value.coerceIn(0f, 2f)
             "lyrics_text_pv_animation_speed" -> MeloXSettingsRuntime.textPVAnimationSpeed = value.coerceIn(0f, 4f)
+            "desktop_sidebar_width_dp" -> MeloXSettingsRuntime.desktopSidebarWidthDp = value.takeIf(Float::isFinite)?.coerceIn(176f, 340f) ?: 224f
         }
     }
 

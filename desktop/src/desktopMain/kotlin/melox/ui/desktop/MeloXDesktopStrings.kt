@@ -96,9 +96,11 @@ internal fun desktopPlatformString(key: String): String {
         "download-queue-title" -> if (chinese) "下载队列" else "Download queue"
         "download-paused-note" -> if (chinese) "已暂停，继续时从头下载" else "Paused · resumes from the start"
         "about_developer" -> melox.MeloXBuildConfig.DESKTOP_PLATFORM.projectName.let { project ->
-            if (chinese) "开发者：lladlam（$project）" else "Developer: lladlam ($project)"
+            if (chinese) "原作者：lladlam · 基于 MeloX-Third/MeloX-Windows 二开（$project，GPLv3）"
+            else "Original author: lladlam · Fork of MeloX-Third/MeloX-Windows ($project, GPLv3)"
         }
-        "about_copyright" -> if (chinese) "© %d lladlam。MeloX 是非官方第三方网易云音乐客户端。" else "© %d lladlam. MeloX is an unofficial third-party NetEase Cloud Music client."
+        "about_copyright" -> if (chinese) "© %d lladlam 及二次开发贡献者。遵循 GPLv3 开源协议；MeloX 是非官方第三方音乐客户端。"
+        else "© %d lladlam & fork contributors. Licensed under GPLv3. MeloX is an unofficial third-party music client."
         "avatar_initial" -> "M"
         "layout_title" -> if (chinese) "电脑端布局" else "Desktop layout"
         "language_title" -> if (chinese) "应用语言" else if (melox.settings.MeloXAppLanguage.locale.language == "tr") "Uygulama dili" else "Application language"

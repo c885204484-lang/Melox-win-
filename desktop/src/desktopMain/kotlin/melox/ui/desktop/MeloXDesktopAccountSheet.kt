@@ -30,6 +30,7 @@ import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
 import melox.ui.navigation.AppTab
+import melox.ui.theme.MeloXColors
 import melox.ui.theme.MeloXDesktopDisplayFontFamily
 import melox.ui.theme.MeloXDesktopTextFontFamily
 
@@ -39,9 +40,9 @@ internal fun MeloXDesktopAccountSheet(session: melox.account.NeteaseSessionStore
     onManageSources: () -> Unit,
     onMessages: () -> Unit, onLogin: () -> Unit, onSelect: (AppTab, String?) -> Unit) {
     val dark = MaterialTheme.colorScheme.background.luminance() < .5f
-    val foreground = if (dark) Color(0xFFDDDDDD) else Color(0xFF202020)
-    val surface = if (dark) Color(0xFF312E2E) else Color(0xFFF8F7F7)
-    val accent = Color(0xFFFF3B45)
+    val foreground = if (dark) Color(0xFFEBEBF0) else Color(0xFF1D1D1F)
+    val surface = if (dark) MeloXColors.MacDarkElevated else MeloXColors.MacLightCanvas
+    val accent = MeloXColors.appleAccent()
     var confirmLogout by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, scrimColor = Color.Transparent)) {
         CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = MeloXDesktopTextFontFamily, color = foreground)) {

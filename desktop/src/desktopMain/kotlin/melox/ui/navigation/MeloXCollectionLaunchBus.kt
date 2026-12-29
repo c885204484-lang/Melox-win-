@@ -9,6 +9,10 @@ sealed interface MeloXCollectionTarget {
     data class Album(val id: Long, val name: String = "") : MeloXCollectionTarget
     data class Song(val id: Long, val initialSong: melox.model.SearchSong? = null) : MeloXCollectionTarget
     data class Playlist(val id: Long, val name: String = "") : MeloXCollectionTarget
+    data class ProviderPlaylist(val summary: melox.library.NeteasePlaylistSummary) : MeloXCollectionTarget
+    data class FavoriteFolder(val folderId: String) : MeloXCollectionTarget
+    data object FavoriteSongs : MeloXCollectionTarget
+    data object SavedPlaylists : MeloXCollectionTarget
 }
 
 internal data class IndexedLocalGroup(

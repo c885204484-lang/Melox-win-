@@ -44,8 +44,9 @@ object AudioPlayer {
     private var currentJob: Job? = null
     private var currentLine: SourceDataLine? = null
     private var currentProcess: Process? = null
-    @Volatile private var volumeLinear: Float = 1f
-    private val _volumeLevel = MutableStateFlow(1f)
+    private val initialVolume: Float = runCatching { MeloXPlaybackModePreferences.volume() }.getOrDefault(1f)
+    @Volatile private var volumeLinear: Float = initialVolume
+    private val _volumeLevel = MutableStateFlow(initialVolume)
     val volumeLevel: StateFlow<Float> = _volumeLevel.asStateFlow()
     private val playbackLock = Any()
     private val paused = AtomicBoolean(false)
@@ -96,6 +97,26 @@ object AudioPlayer {
         _positionMs.value = startPositionMs.coerceAtLeast(0L)
         _progress.value = if (_durationMs.value > 0L) (_positionMs.value.toFloat() / _durationMs.value).coerceIn(0f, 1f) else 0f
         _state.value = PlayerState(isLoading = loading, isPaused = !loading, trackTitle = track.title, trackArtist = track.artistText)
+    }
+
+    /** Refresh enriched artwork/duration/album metadata for the active track without interrupting playback. */
+    fun updateTrackMetadata(track: MusicTrack) = synchronized(playbackLock) {
+        val current = _currentTrack.value ?: return@synchronized
+        if (current.id != track.id) return@synchronized
+        val merged = current.copy(
+            album = current.album?.let { existing ->
+                if (existing.artworkUrl.isNullOrBlank() && !track.artworkUrl.isNullOrBlank()) existing.copy(artworkUrl = track.artworkUrl) else existing
+            } ?: track.album,
+            artworkUrl = track.artworkUrl?.takeIf(String::isNotBlank) ?: current.artworkUrl,
+            durationMs = track.durationMs?.takeIf { it > 0L } ?: current.durationMs,
+        )
+        _currentTrack.value = merged
+        session.get()?.tracks?.put(trackKey(merged), merged)
+        val nextDuration = merged.durationMs ?: 0L
+        if (_durationMs.value <= 0L && nextDuration > 0L) {
+            _durationMs.value = nextDuration
+            _progress.value = (_positionMs.value.toFloat() / nextDuration).coerceIn(0f, 1f)
+        }
     }
 
     fun reportFailure(error: Throwable): Unit = synchronized(playbackLock) {
@@ -267,7 +288,9 @@ object AudioPlayer {
                 process.errorStream.bufferedReader().use { reader ->
                     while (isActive) {
                         val line = reader.readLine() ?: break
-                        if (line.isNotBlank()) stderr.append(line).append('\n')
+                        if (line.isNotBlank() && stderr.length < 16_384) {
+                            stderr.append(line).append('\n')
+                        }
                     }
                 }
             }
@@ -292,7 +315,10 @@ object AudioPlayer {
             // Bound the already-processed block as well as the output queue so
             // volume changes take effect promptly on the software-gain path.
             val buffer = ByteArray(PCM_SAMPLE_RATE * PCM_BYTES_PER_FRAME / 20)
+            var pcmEnergyScratch = ShortArray(buffer.size / 2)
             val outputQueue = MeloXPcmQueueBudget()
+            val vocalAttenuator = melox.playback.MeloXVocalAttenuator()
+            val soundProfile = melox.playback.MeloXSoundProfileProcessor()
             val equalizer = melox.playback.MeloXEqualizerController()
             val rateProcessor = MeloXPcmRate()
             var started = false
@@ -307,7 +333,7 @@ object AudioPlayer {
                         break
                     }
                     if (paused.get() && started) {
-                        Thread.sleep(40)
+                        delay(40)
                         continue
                     }
                     // Pipe reads may split PCM frames. readNBytes preserves alignment
@@ -334,13 +360,25 @@ object AudioPlayer {
                         }
                         // Media3 ENDED is after audible output, not decoder EOF. Keep
                         // the tail queued, and allow pause/seek/stop while it plays.
-                        while (session.get() === request && seekRevision.get() == launchedRevision &&
-                            line.longFramePosition < writtenFrames.get()) {
+                        // Guard against stalled Windows audio endpoints (e.g. unplugged headset).
+                        var lastObservedFrame = runCatching { line.longFramePosition }.getOrDefault(writtenFrames.get())
+                        var stallStartMs = 0L
+                        while (session.get() === request && seekRevision.get() == launchedRevision) {
+                            val currentFrame = runCatching { line.longFramePosition }.getOrDefault(writtenFrames.get())
+                            if (currentFrame >= writtenFrames.get()) break
                             synchronized(playbackLock) {
                                 if (session.get() === request && seekRevision.get() == launchedRevision) {
                                     if (paused.get()) { if (line.isRunning) line.stop() }
                                     else if (!line.isRunning) line.start()
                                 }
+                            }
+                            if (paused.get() || currentFrame != lastObservedFrame) {
+                                lastObservedFrame = currentFrame
+                                stallStartMs = 0L
+                            } else {
+                                val nowMs = System.currentTimeMillis()
+                                if (stallStartMs == 0L) stallStartMs = nowMs
+                                else if (nowMs - stallStartMs >= 1_500L) break
                             }
                             delay(10)
                         }
@@ -370,6 +408,8 @@ object AudioPlayer {
                     val rate = correctionRate
                     val output = rateProcessor.process(buffer, read, rate)
                     val outputCount = if (output === buffer) read else output.size
+                    vocalAttenuator.process(output, outputCount)
+                    soundProfile.process(output, outputCount)
                     equalizer.process(output, outputCount, volumeLinear)
                     val written = writePcmBlock(line, output, outputCount,
                         queueBudget = outputQueue,
@@ -386,7 +426,11 @@ object AudioPlayer {
                             }
                         }
                     }
-                    if (session.get() === request && seekRevision.get() == launchedRevision) publishPcmEnergy(output, written)
+                    if (session.get() === request && seekRevision.get() == launchedRevision) {
+                        val needed = written / 2
+                        if (needed > pcmEnergyScratch.size) pcmEnergyScratch = ShortArray(needed)
+                        publishPcmEnergy(output, written, pcmEnergyScratch)
+                    }
                 }
             } catch (error: Exception) {
                 if (session.get() !== request) return
@@ -394,6 +438,8 @@ object AudioPlayer {
                 else if (error is AudioPlaybackFailure || error is CancellationException) throw error
                 else throw AudioPlaybackFailure(if (error is IOException) AudioFailureKind.Content else AudioFailureKind.Output, error)
             } finally {
+                vocalAttenuator.release()
+                soundProfile.release()
                 equalizer.release()
                 progressJob?.cancel()
                 closeDecoder(process, line)
@@ -485,7 +531,7 @@ object AudioPlayer {
         }
 
     fun setVolume(volume: Float) {
-        volumeLinear = volume.coerceIn(0f, 1f)
+        volumeLinear = volume.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
         _volumeLevel.value = volumeLinear
         dualSession.get()?.volume = volumeLinear
     }
@@ -575,20 +621,19 @@ object AudioPlayer {
 
     internal fun positionMs(offsetMs: Long, frames: Long): Long = offsetMs + frames * 1000L / PCM_SAMPLE_RATE
 
-    private fun publishPcmEnergy(buffer: ByteArray, count: Int) {
+    private fun publishPcmEnergy(buffer: ByteArray, count: Int, scratch: ShortArray) {
         val samples = count / 2
         if (samples <= 0) return
-        val shorts = ShortArray(samples)
         var index = 0
         while (index < samples) {
             val lo = buffer[index * 2].toInt() and 0xFF
             val hi = buffer[index * 2 + 1].toInt()
-            shorts[index] = ((hi shl 8) or lo).toShort()
+            scratch[index] = ((hi shl 8) or lo).toShort()
             index += 1
         }
         melox.playback.MeloXAudioReactiveRuntime.publishPcm(
             _currentTrack.value?.let(::trackKey),
-            shorts,
+            scratch,
             samples,
             volumeLinear,
         )
@@ -634,8 +679,55 @@ internal object FfmpegLocator {
 
     internal fun locate(name: String = resourceName()): FfmpegLocation {
         val loader = Thread.currentThread().contextClassLoader ?: javaClass.classLoader ?: return FfmpegLocation.Missing
+        locatePortable(name, loader)?.let { return FfmpegLocation.Bundled(it) }
         val file = extract(name, loader) ?: return FfmpegLocation.Missing
         return FfmpegLocation.Bundled(file)
+    }
+
+    @Synchronized
+    internal fun locatePortable(name: String, loader: ClassLoader): File? {
+        val candidates = buildList {
+            System.getProperty("jpackage.app-path")?.takeIf(String::isNotBlank)?.let { exePath ->
+                val exeDir = File(exePath).parentFile
+                if (exeDir != null) {
+                    add(File(exeDir, "app/$name"))
+                    add(File(exeDir, name))
+                }
+            }
+            runCatching { File(AudioPlayer::class.java.protectionDomain.codeSource.location.toURI()).parentFile }
+                .getOrNull()?.let { jarDir ->
+                    add(File(jarDir, name))
+                    jarDir.parentFile?.let { add(File(it, name)) }
+                }
+            System.getProperty("user.dir")?.takeIf(String::isNotBlank)?.let { cwd ->
+                add(File(cwd, "app/$name"))
+                add(File(cwd, name))
+            }
+        }.distinctBy { file -> runCatching { file.canonicalPath }.getOrElse { file.absolutePath } }
+
+        val existing = candidates.firstOrNull { it.isFile && it.canExecute() } ?: return null
+        val key = "portable:${existing.absolutePath}:$name"
+        val cache = verified.getOrPut(loader) { mutableMapOf() }
+        cache[key]?.let { previous ->
+            if (previous.file.isFile && previous.file.canExecute() &&
+                previous.file.length() == previous.bytes && previous.file.lastModified() == previous.modified) {
+                return previous.file
+            }
+        }
+        if (name == "decoder/ffmpeg" || name == "decoder/ffmpeg.exe") {
+            val manifest = loader.getResourceAsStream("decoder/manifest.json")?.use {
+                val bytes = it.readNBytes(8193)
+                if (bytes.size <= 8192) bytes.decodeToString() else null
+            } ?: File(existing.parentFile, "manifest.json").takeIf(File::isFile)?.readText(Charsets.UTF_8)
+            val observed = existing.inputStream().use(BundledDecoderIdentity::observe)
+            if (manifest == null || !BundledDecoderIdentity.matches(name, observed, manifest)) {
+                logDebug("AudioPlayer", "Portable decoder at ${existing.absolutePath} does not match manifest; falling back")
+                return null
+            }
+        }
+        cache[key] = VerifiedDecoder(existing, existing.length(), existing.lastModified())
+        logDebug("AudioPlayer", "Using portable FFmpeg directly: ${existing.absolutePath}")
+        return existing
     }
 
     @Synchronized

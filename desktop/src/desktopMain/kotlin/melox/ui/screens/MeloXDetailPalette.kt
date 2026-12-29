@@ -53,7 +53,7 @@ internal object MeloXDetailPaletteProvider {
                 } else {
                 val request = Request.Builder()
                     .url(optimizedArtworkUrl(source))
-                    .header("User-Agent", "MeloX-Desktop/1.0.0")
+                    .header("User-Agent", "MeloX-Desktop/${melox.MeloXBuildConfig.APP_VERSION}")
                     .apply { melox.provider.jellyfin.JellyfinArtworkAccess.requestHeaders(source, session).forEach(::header) }
                     .build()
                 melox.provider.jellyfin.JellyfinArtworkAccess.clientFor(source, http, session).newCall(request).execute().use { response ->

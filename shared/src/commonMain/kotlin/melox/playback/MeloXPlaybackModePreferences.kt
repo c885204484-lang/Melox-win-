@@ -25,6 +25,7 @@ object MeloXPlaybackModePreferences {
     private const val KEY_AUTOPLAY = "autoplay"
     private const val KEY_AUTOMIX = "auto_mix"
     private const val KEY_REPEAT_MODE = "repeat_mode"
+    private const val KEY_VOLUME = "playback_volume"
     private const val KEY_AUTOMIX_FADE_CURVE = "automix_fade_curve"
     private const val KEY_SKIP_QUIET_OPENING = "automix_skip_quiet_opening"
 
@@ -47,6 +48,8 @@ object MeloXPlaybackModePreferences {
         MeloXPlaybackModeRuntime.autoplayEnabled = preferences.getBoolean(KEY_AUTOPLAY, false)
         MeloXPlaybackModeRuntime.autoMixEnabled = preferences.getBoolean(KEY_AUTOMIX, false)
         MeloXPlaybackModeRuntime.smartQueueEnabled = preferences.getBoolean("smart_queue", false)
+        MeloXSoundProfileState.initialize()
+        melox.player.AudioPlayer.setVolume(volume())
     }
 
     fun shuffle(): Boolean = prefs().getBoolean(KEY_SHUFFLE, false)
@@ -90,6 +93,13 @@ object MeloXPlaybackModePreferences {
     fun setRepeatMode(mode: Int) = prefs().putInt(KEY_REPEAT_MODE,
         mode.coerceIn(PlaybackCommands.REPEAT_OFF, PlaybackCommands.REPEAT_ALL))
 
+    fun volume(): Float = prefs().getFloat(KEY_VOLUME, 1f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+
+    fun setVolume(level: Float) {
+        val clamped = level.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+        prefs().putFloat(KEY_VOLUME, clamped)
+    }
+
     fun setSmartQueue(enabled: Boolean) {
         MeloXPlaybackModeRuntime.smartQueueEnabled = enabled
         prefs().putBoolean("smart_queue", enabled)
@@ -102,5 +112,7 @@ object MeloXPlaybackModePreferences {
         MeloXPlaybackModeRuntime.smartQueueEnabled = false
         prefs().clear()
         nextFadeCurve = MeloXAutoMixFadeCurve.EqualPower
+        MeloXSoundProfileState.select(MeloXSoundProfile.Off, persist = false)
+        melox.player.AudioPlayer.setVolume(1f)
     }
 }

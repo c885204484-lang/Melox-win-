@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import melox.account.NeteaseSessionStore
+import melox.library.MeloXCollectionsSnapshot
+import melox.library.MeloXCollectionsStore
 import melox.library.NeteaseLibraryClient
 import melox.library.NeteasePlaylistSummary
 import melox.model.SearchSong
@@ -36,6 +39,8 @@ import melox.playback.PlaybackCommands
 import melox.settings.MeloXSettingsRuntime
 import melox.ui.navigation.MeloXCollectionLaunchBus
 import melox.ui.navigation.MeloXCollectionTarget
+import melox.ui.theme.MeloXColors
+import melox.ui.theme.MeloXDesktopDisplayFontFamily
 import melox.ui.theme.MeloXDesktopTextFontFamily
 import kotlin.math.floor
 
@@ -62,6 +67,9 @@ internal fun MeloXDesktopExplore(source: MusicSource, onPlaylist: (NeteasePlayli
     var rankingRequest by remember(source) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var rankingSongs by remember(source) { mutableStateOf<List<SearchSong>?>(null) }
     var rankingTitle by remember(source) { mutableStateOf("") }
+    var actionSong by remember(source) { mutableStateOf<SearchSong?>(null) }
+    var menuAnchor by remember(source) { mutableStateOf<IntOffset?>(null) }
+    val collections by MeloXCollectionsStore.snapshot.collectAsState()
     val revision by NeteaseSessionStore.revision.collectAsState()
     LaunchedEffect(source, revision, retry) {
         loading = true; error = null
@@ -82,7 +90,9 @@ internal fun MeloXDesktopExplore(source: MusicSource, onPlaylist: (NeteasePlayli
                     songs = feed.getOrNull()?.newSongs.orEmpty().take(12)
                     playlists = chartResult.getOrNull().orEmpty().map { playlist ->
                         DesktopExploreCard(playlist.name, playlist.copywriter.orEmpty(), playlist.coverUrl, playlist.playCount,
-                            "desktop-explore-playlist:${playlist.id}") { onPlaylist(playlist) }
+                            "desktop-explore-playlist:${playlist.id}",
+                            favoriteKey = MeloXCollectionsStore.keyFor(playlist),
+                            toggleFavorite = { MeloXCollectionsStore.togglePlaylistFavorite(playlist) }) { onPlaylist(playlist) }
                     }
                     artists = topResult.getOrNull().orEmpty().map { artist ->
                         DesktopExploreArtist(artist.id, artist.name, artist.aliases.firstOrNull().orEmpty(), artist.artworkUrl)
@@ -109,7 +119,9 @@ internal fun MeloXDesktopExplore(source: MusicSource, onPlaylist: (NeteasePlayli
                     playlists = buildList {
                         feed.recommendedPlaylists.forEach { value ->
                             add(DesktopExploreCard(value.title, value.creatorName.orEmpty(), value.artworkUrl, value.playCount ?: 0L,
-                                "desktop-explore-provider:${value.id.value}") { onProviderPlaylist(value) })
+                                "desktop-explore-provider:${value.id.value}",
+                                favoriteKey = MeloXCollectionsStore.keyFor(value),
+                                toggleFavorite = { MeloXCollectionsStore.togglePlaylistFavorite(value) }) { onProviderPlaylist(value) })
                         }
                         feed.rankings.forEach { value: MusicRankingSummary ->
                             add(DesktopExploreCard(value.title, value.subtitle.orEmpty(), value.artworkUrl, 0L,
@@ -137,11 +149,14 @@ internal fun MeloXDesktopExplore(source: MusicSource, onPlaylist: (NeteasePlayli
         val playback by melox.playback.MeloXPlaybackOutput.state.collectAsState()
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("desktop-explore")) {
             LazyColumn(Modifier.fillMaxSize().desktopPromotedDragScroll(scroll), state = scroll,
-                contentPadding = PaddingValues(horizontal = 34.dp, vertical = 28.dp), verticalArrangement = Arrangement.spacedBy(34.dp)) {
+                contentPadding = PaddingValues(horizontal = 36.dp, vertical = 28.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
                 item("title") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(desktopString("ui.navigation.explore"), Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                        DesktopPluginEntries(melox.plugin.PluginUiSlot.Explore, owner = effectiveSource)
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(desktopString("ui.navigation.explore"), Modifier.weight(1f), fontFamily = MeloXDesktopDisplayFontFamily, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                            DesktopPluginEntries(melox.plugin.PluginUiSlot.Explore, owner = effectiveSource)
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                     }
                 }
                 if (songs.isNotEmpty()) item("new-songs") {
@@ -149,14 +164,15 @@ internal fun MeloXDesktopExplore(source: MusicSource, onPlaylist: (NeteasePlayli
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             songs.forEachIndexed { index, song ->
                                 DesktopCollectionTrackRow(index + 1, song, queue.songs.getOrNull(queue.index)?.id == song.id,
-                                    playback.isPlaying, false, { PlaybackCommands.playQueue(songs, song.id) }, onMore = null, showsArtwork = true)
+                                    playback.isPlaying, false, { PlaybackCommands.playQueue(songs, song.id) },
+                                    onMore = { anchor -> menuAnchor = anchor; actionSong = song }, showsArtwork = true)
                             }
                         }
                     }
                 }
                 if (playlists.isNotEmpty()) item("toplists") {
                     DesktopExploreSection(desktopString("ui.category.toplists")) {
-                        DesktopExploreGrid(playlists)
+                        DesktopExploreGrid(playlists, collections)
                     }
                 }
                 if (artists.isNotEmpty()) item("artists") {
@@ -166,7 +182,7 @@ internal fun MeloXDesktopExplore(source: MusicSource, onPlaylist: (NeteasePlayli
                 }
                 if (loading && songs.isEmpty() && playlists.isEmpty() && artists.isEmpty()) item("loading") {
                     Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MeloXColors.appleAccent())
                     }
                 }
                 if (error != null) item("error") {
@@ -187,6 +203,9 @@ internal fun MeloXDesktopExplore(source: MusicSource, onPlaylist: (NeteasePlayli
             melox.ui.navigation.MeloXDetailOverlay(rankingSongs, { rankingSongs = null }) {
                 melox.ui.screens.MeloXProviderSongListDetail(it, rankingTitle) { rankingSongs = null }
             }
+            actionSong?.let { song ->
+                MeloXDesktopSongMenu(song = song, onDismiss = { actionSong = null }, anchor = menuAnchor)
+            }
         }
     }
 }
@@ -194,19 +213,19 @@ internal fun MeloXDesktopExplore(source: MusicSource, onPlaylist: (NeteasePlayli
 }
 
 private data class DesktopExploreCard(val title: String, val subtitle: String, val artwork: String?, val playCount: Long,
-    val tag: String, val action: () -> Unit)
+    val tag: String, val favoriteKey: String? = null, val toggleFavorite: (() -> Unit)? = null, val action: () -> Unit)
 private data class DesktopExploreArtist(val id: Long, val name: String, val subtitle: String, val artwork: String?)
 
 @Composable
 private fun DesktopExploreSection(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(title, fontFamily = MeloXDesktopDisplayFontFamily, fontSize = 21.sp, fontWeight = FontWeight.Bold)
         content()
     }
 }
 
 @Composable
-private fun DesktopExploreGrid(cards: List<DesktopExploreCard>) {
+private fun DesktopExploreGrid(cards: List<DesktopExploreCard>, collections: MeloXCollectionsSnapshot) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val count = floor((maxWidth.value + 20) / 145).toInt().coerceAtLeast(1)
         val width = ((maxWidth.value - (count - 1) * 20) / count).coerceAtMost(205f).dp
@@ -214,8 +233,9 @@ private fun DesktopExploreGrid(cards: List<DesktopExploreCard>) {
             cards.chunked(count).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     row.forEach { card ->
+                        val fav = card.favoriteKey?.let { key -> key in collections.favoritePlaylistKeys }
                         DesktopHomeMediaCard(card.title, card.subtitle, card.artwork, width, card.tag, card.playCount,
-                            onOpen = card.action)
+                            onOpen = card.action, isFavorited = fav, onToggleFavorite = card.toggleFavorite)
                     }
                 }
             }

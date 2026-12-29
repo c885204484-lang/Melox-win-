@@ -121,6 +121,7 @@ internal fun DesktopQueueEntryMenu(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    melox.ui.navigation.MeloXBackHandler(enabled = open && active, priority = 115, onBack = onDismiss)
     DropdownMenu(expanded = open && active, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         val request = remember(entryId) { FocusRequester() }
         val focus = LocalFocusManager.current

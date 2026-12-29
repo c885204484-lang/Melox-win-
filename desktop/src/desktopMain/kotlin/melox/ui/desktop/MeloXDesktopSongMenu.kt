@@ -78,6 +78,7 @@ internal fun MeloXDesktopSongMenu(
     onSelectOutput: (() -> Unit)? = null,
     localMoves: List<DesktopLocalPlaylistMove> = emptyList(),
     onLocalMove: (suspend (DesktopLocalPlaylistMove) -> Unit)? = null,
+    sourceFolderId: String? = null,
 ) = key(song) {
     val scope = rememberCoroutineScope()
     val cookie = remember { { NeteaseSessionStore.readCookie() } }
@@ -112,12 +113,18 @@ internal fun MeloXDesktopSongMenu(
     val favoriteReader = provider as? FavoriteStateCapability
     val favoriteWriter = provider as? FavoriteCapability
     val unifiedRevision by MeloXUnifiedFavorites.revision.collectAsState()
+    val collectionsSnapshot by melox.library.MeloXCollectionsStore.snapshot.collectAsState()
     val unified = MeloXUnifiedFavorites.enabled()
     val favoriteTrack = remember(song) { runCatching { MeloXUnifiedFavorites.fromSong(song) }.getOrNull() }
+    val appTrack = remember(song) { melox.library.AppCollectionsStore.trackFromSearchSong(song) }
     val loggedIn = NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie())
+    val useRemoteNeteaseFavorite = !unified && id != null && loggedIn
+    val useProviderFavorite = !unified && !useRemoteNeteaseFavorite && favoriteReader != null && favoriteWriter != null
+    val useAppCollectionFavorite = !unified && !useRemoteNeteaseFavorite && !useProviderFavorite
     var owned by remember { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }
     var writable by remember { mutableStateOf<List<MusicPlaylistSummary>>(emptyList()) }
-    var liked by remember { mutableStateOf<Boolean?>(null) }
+    var liked by remember { mutableStateOf<Boolean?>(if (useAppCollectionFavorite) melox.library.MeloXCollectionsStore.isTrackFavorited(appTrack) else null) }
+    var creatingFolder by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var loadingPlaylists by remember { mutableStateOf(true) }
     var playlistError by remember { mutableStateOf<String?>(null) }
@@ -188,15 +195,20 @@ internal fun MeloXDesktopSongMenu(
     }
     suspend fun readFavorite(): Boolean = if (unified) {
         MeloXUnifiedFavorites.contains(requireNotNull(favoriteTrack))
-    } else if (id != null) {
-        check(loggedIn) { desktopString("ui.desktop.sidebar.not_signed_in") }
+    } else if (useAppCollectionFavorite) {
+        melox.library.MeloXCollectionsStore.isTrackFavorited(appTrack)
+    } else if (useRemoteNeteaseFavorite) {
         val user = NeteaseSearchClient(cookieProvider = cookie).accountProfile().userId
-        withContext(Dispatchers.IO) { id in NeteaseLibraryClient(cookie).likedSongIdsBlocking(user) }
+        withContext(Dispatchers.IO) { requireNotNull(id) in NeteaseLibraryClient(cookie).likedSongIdsBlocking(user) }
     } else requireNotNull(favoriteReader).isFavorite(requireNotNull(track))
 
-    LaunchedEffect(song, unifiedRevision) {
+    LaunchedEffect(song, unifiedRevision, collectionsSnapshot) {
+        if (useAppCollectionFavorite) {
+            liked = melox.library.MeloXCollectionsStore.isTrackFavorited(appTrack)
+            return@LaunchedEffect
+        }
         liked = null
-        if (unified && favoriteTrack != null || id != null && loggedIn || favoriteReader != null) {
+        if (unified && favoriteTrack != null || useRemoteNeteaseFavorite || useProviderFavorite) {
             try { liked = readFavorite() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Unknown is not an invented unliked state. Click retries the real reader. */ }
@@ -279,6 +291,28 @@ internal fun MeloXDesktopSongMenu(
                     .focusRequester(submenuFocus).onPreviewKeyEvent {
                         if (it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) addOpen = false; true } else false
                     }.focusable()) {
+                    DesktopSongMenuItem(null, MeloXSymbol.Plus, "create-folder", true, label = collectionUiText("新建收藏夹并加入…", "New Collection…")) {
+                        addOpen = false; menuOpen = false; creatingFolder = true
+                    }
+                    if (collectionsSnapshot.folders.isNotEmpty()) {
+                        val containing = melox.library.MeloXCollectionsStore.foldersContaining(appTrack)
+                        collectionsSnapshot.folders.forEach { folder ->
+                            val alreadyIn = folder.id in containing
+                            DesktopSongMenuItem(
+                                key = null,
+                                symbol = if (alreadyIn) MeloXSymbol.Checkmark else MeloXSymbol.Library,
+                                tag = "folder:${folder.id}",
+                                enabled = !busy,
+                                label = folder.name,
+                                detail = collectionUiText("${folder.tracks.size} 首", "${folder.tracks.size} songs"),
+                            ) {
+                                if (alreadyIn) melox.library.MeloXCollectionsStore.removeTrackFromFolder(folder.id, appTrack.id)
+                                else melox.library.MeloXCollectionsStore.addTrackToFolder(folder.id, appTrack)
+                                onDismiss()
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = .5.dp)
+                    }
                     DesktopSongMenuItem("ui.playlists.create.title", MeloXSymbol.Plus, "create", if (id != null) loggedIn else creator != null) {
                         addOpen = false; menuOpen = false; creating = true
                     }
@@ -289,7 +323,7 @@ internal fun MeloXDesktopSongMenu(
                             Text(requireNotNull(playlistError), Modifier.padding(horizontal = 12.dp, vertical = 5.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                             DesktopSongMenuItem("ui.common.retry", MeloXSymbol.Refresh, "retry-playlists") { scope.launch { loadPlaylists() } }
                         }
-                        owned.isEmpty() && writable.isEmpty() -> Text(desktopString("ui.playlists.none_available"), Modifier.padding(12.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        owned.isEmpty() && writable.isEmpty() && collectionsSnapshot.folders.isEmpty() -> Text(desktopString("ui.playlists.none_available"), Modifier.padding(12.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     owned.forEach { playlist -> DesktopSongMenuItem(null, null, "playlist:${playlist.id}", !busy, label = playlist.name) {
                         operation { operations.addSongToPlaylist(requireNotNull(id), playlist.id); onSourcePlaylistChanged?.invoke(); onDismiss() }
@@ -297,6 +331,13 @@ internal fun MeloXDesktopSongMenu(
                     writable.forEach { playlist -> DesktopSongMenuItem(null, null, "provider-playlist:${playlist.id}", !busy, label = playlist.title) {
                         operation { requireNotNull(writer).addTrackToPlaylist(requireNotNull(track), playlist); onSourcePlaylistChanged?.invoke(); onDismiss() }
                     } }
+                }
+            }
+            if (sourceFolderId != null) {
+                DesktopSongMenuItem(null, MeloXSymbol.Trash, "remove-from-folder", !busy, label = collectionUiText("从当前收藏夹移除", "Remove from Collection")) {
+                    melox.library.MeloXCollectionsStore.removeTrackFromFolder(sourceFolderId, appTrack.id)
+                    onSourcePlaylistChanged?.invoke()
+                    onDismiss()
                 }
             }
             if (requestedRemoval != null || !localPlaylist &&
@@ -335,17 +376,28 @@ internal fun MeloXDesktopSongMenu(
                 }
             }
             DesktopMenuDivider()
-            DesktopSongMenuItem(if (liked == true) "ui.song.unlike" else "ui.song.like", if (liked == true) MeloXSymbol.StarFill else MeloXSymbol.Star,
-                "favorite", !busy && (if (unified) favoriteTrack != null else id != null || favoriteReader != null && favoriteWriter != null)) {
-                operation {
-                    val desired = !(liked ?: readFavorite())
-                    if (unified) withContext(Dispatchers.IO) { MeloXUnifiedFavorites.set(requireNotNull(favoriteTrack), desired) }
-                    else if (id != null) operations.setSongLiked(id, desired) else requireNotNull(favoriteWriter).setFavorite(requireNotNull(track), desired)
-                    liked = desired; onDismiss()
+            DesktopSongMenuItem(if (liked == true) "ui.song.unlike" else "ui.song.like", if (liked == true) MeloXSymbol.HeartFill else MeloXSymbol.Heart,
+                "favorite", !busy && (!unified || favoriteTrack != null)) {
+                if (useAppCollectionFavorite) {
+                    liked = melox.library.MeloXCollectionsStore.toggleTrackFavorite(appTrack)
+                    onDismiss()
+                } else {
+                    operation {
+                        val desired = !(liked ?: readFavorite())
+                        if (unified) withContext(Dispatchers.IO) { MeloXUnifiedFavorites.set(requireNotNull(favoriteTrack), desired) }
+                        else if (useRemoteNeteaseFavorite) {
+                            operations.setSongLiked(requireNotNull(id), desired)
+                            melox.library.MeloXCollectionsStore.setTrackFavorited(appTrack, desired)
+                        } else {
+                            requireNotNull(favoriteWriter).setFavorite(requireNotNull(track), desired)
+                            melox.library.MeloXCollectionsStore.setTrackFavorited(appTrack, desired)
+                        }
+                        liked = desired; onDismiss()
+                    }
                 }
             }
             if(track?.id?.source != MusicSource.Local) DesktopSongMenuItem("ui.common.download", MeloXSymbol.Download, "download",
-                !busy && id != null && downloadProgress == null && pausedProgress == null,
+                !busy && id != null && downloadProgress == null,
                 label = downloadLabel, detail = downloadDetail) {
                 if (pausedProgress != null) downloadStore.resume(song.id)
                 else MeloXDownloadStore.instance().start(song, MusicQualityPreferences.read(), sourcePlaylist)
@@ -442,6 +494,11 @@ internal fun MeloXDesktopSongMenu(
         if (pluginManager != null) melox.ui.screens.PluginContributionDialog(pluginManager, target.state,
             melox.plugin.PluginUiRequest(target.entry, resource = track?.id), onDismiss)
     }
+    if (creatingFolder) DesktopCreateCollectionFolderDialog(
+        initialTrack = appTrack,
+        onDismiss = { creatingFolder = false; onDismiss() },
+        onCreated = { onSourcePlaylistChanged?.invoke() },
+    )
     if (creating) DesktopPlaylistCreation(
         privateSupported = id != null, busy = busy, error = error,
         onDismiss = { if (!busy) onDismiss() },
@@ -501,12 +558,12 @@ private class DesktopSongMenuPosition(private val position: IntOffset?) : PopupP
 
 @Composable
 private fun DesktopMenuSurface(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(7.dp)
+    val shape = com.kyant.capsule.ContinuousRoundedRectangle(12.dp)
     val focus = LocalFocusManager.current
-    Surface(modifier, shape = shape, color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp,
-        border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .16f))) {
+    Surface(modifier, shape = shape, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f), shadowElevation = 18.dp,
+        border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .14f))) {
         CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = MeloXDesktopTextFontFamily)) {
-            Column(Modifier.heightIn(max = 600.dp).desktopVerticalScroll().padding(5.dp).onPreviewKeyEvent {
+            Column(Modifier.heightIn(max = 600.dp).desktopVerticalScroll().padding(6.dp).onPreviewKeyEvent {
                 when (it.key) {
                     Key.DirectionDown, Key.DirectionUp -> {
                         if (it.type == KeyEventType.KeyDown) focus.moveFocus(if (it.key == Key.DirectionDown) FocusDirection.Next else FocusDirection.Previous)
@@ -520,7 +577,7 @@ private fun DesktopMenuSurface(modifier: Modifier, content: @Composable ColumnSc
 }
 
 @Composable
-private fun DesktopMenuDivider() = HorizontalDivider(Modifier.padding(vertical = 4.dp, horizontal = 6.dp), thickness = .5.dp)
+private fun DesktopMenuDivider() = HorizontalDivider(Modifier.padding(vertical = 5.dp, horizontal = 8.dp), thickness = .5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .09f))
 
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -529,15 +586,16 @@ private fun DesktopSongMenuItem(key: String?, symbol: MeloXSymbol?, tag: String,
     submenu: Boolean = false, onHover: (() -> Unit)? = null, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val color = if (hovered && enabled) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f)
-    Row(Modifier.fillMaxWidth().heightIn(min = 26.dp).clip(RoundedCornerShape(4.dp))
-        .background(if (hovered && enabled) Color(0xFFDC0011) else Color.Transparent)
+    val accent = melox.ui.theme.MeloXColors.appleAccent()
+    val color = if (hovered && enabled) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) .94f else .36f)
+    Row(Modifier.fillMaxWidth().heightIn(min = 29.dp).clip(RoundedCornerShape(7.dp))
+        .background(if (hovered && enabled) accent else Color.Transparent)
         .testTag("desktop-song-$tag").hoverable(interaction)
         // Open on real pointer motion, not recomposition-induced hover re-entry
         // after Escape closes the child popup under a stationary pointer.
         .onPointerEvent(PointerEventType.Move) { if (enabled) onHover?.invoke() }
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        .padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        .padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.width(16.dp), contentAlignment = Alignment.Center) { if (symbol != null) MeloXSymbolIcon(symbol, size = 13, color = color) }
         Column(Modifier.weight(1f)) {
             Text(label, color = color, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -560,33 +618,39 @@ private fun DesktopPlaylistCreation(
 ) {
     var name by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(false) }
+    val accent = melox.ui.theme.MeloXColors.appleAccent()
+    val dialogShape = com.kyant.capsule.ContinuousRoundedRectangle(18.dp)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.size(420.dp, 280.dp).testTag("desktop-playlist-create"), shape = RoundedCornerShape(10.dp)) {
+        Surface(Modifier.size(430.dp, 286.dp).testTag("desktop-playlist-create"), shape = dialogShape,
+            color = MaterialTheme.colorScheme.surface, shadowElevation = 24.dp,
+            border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .14f))) {
             CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = MeloXDesktopTextFontFamily,
                 color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)) {
                 Column {
-                    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         DesktopDialogButton("ui.common.cancel", !busy, onClick = onDismiss)
-                        Text(desktopString("ui.playlists.create.title"), Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.SemiBold)
+                        Text(desktopString("ui.playlists.create.title"), Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         DesktopDialogButton(confirmKey, !busy && name.isNotBlank(), "desktop-playlist-create-confirm", prominent = true) { onCreate(name.trim(), private) }
                     }
-                    HorizontalDivider(thickness = .5.dp)
-                    Column(Modifier.padding(20.dp).clip(RoundedCornerShape(7.dp))
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .045f)).padding(horizontal = 12.dp)) {
-                        Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+                    Column(Modifier.padding(20.dp).clip(com.kyant.capsule.ContinuousRoundedRectangle(12.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .045f))
+                        .border(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .10f), com.kyant.capsule.ContinuousRoundedRectangle(12.dp))
+                        .padding(horizontal = 14.dp)) {
+                        Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Text(desktopString("ui.playlists.create.name"))
                             BasicTextField(name, { name = it }, enabled = !busy, singleLine = true,
                                 textStyle = LocalTextStyle.current, modifier = Modifier.weight(1f).testTag("desktop-playlist-create-name"),
-                                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.onSurface))
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(accent))
                         }
-                        HorizontalDivider(thickness = .5.dp)
-                        Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically) {
+                        HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+                        Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(desktopString("ui.playlists.create.private"), Modifier.weight(1f))
-                            Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(if (private) Color(0xFFDC0011) else Color.Transparent)
-                                .border(.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .35f), RoundedCornerShape(3.dp))
+                            Box(Modifier.size(16.dp).clip(RoundedCornerShape(4.dp)).background(if (private) accent else Color.Transparent)
+                                .border(.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .35f), RoundedCornerShape(4.dp))
                                 .testTag("desktop-playlist-create-private").toggleable(value = private, enabled = !busy && privateSupported, role = Role.Checkbox, onValueChange = { private = it }), contentAlignment = Alignment.Center) {
-                                if (private) MeloXSymbolIcon(MeloXSymbol.Checkmark, size = 9, color = Color.White)
+                                if (private) MeloXSymbolIcon(MeloXSymbol.Checkmark, size = 10, color = Color.White)
                             }
                         }
                     }
@@ -600,13 +664,14 @@ private fun DesktopPlaylistCreation(
 
 @Composable
 internal fun DesktopDialogButton(key: String, enabled: Boolean = true, tag: String = "desktop-dialog:$key", prominent: Boolean = false, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(5.dp)
-    Box(Modifier.height(23.dp).widthIn(min = 64.dp).clip(shape)
-        .background(if (prominent && enabled) Color(0xFFDC0011) else MaterialTheme.colorScheme.onSurface.copy(alpha = .065f))
-        .border(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .13f), shape).testTag(tag)
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
-        Text(desktopString(key), fontFamily = MeloXDesktopTextFontFamily, fontSize = 13.sp,
-            color = if (prominent && enabled) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .4f))
+    val shape = androidx.compose.foundation.shape.CircleShape
+    val accent = melox.ui.theme.MeloXColors.appleAccent()
+    Box(Modifier.height(30.dp).widthIn(min = 68.dp).clip(shape)
+        .background(if (prominent && enabled) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = .07f))
+        .border(.5.dp, if (prominent && enabled) Color.White.copy(alpha = .16f) else MaterialTheme.colorScheme.onSurface.copy(alpha = .13f), shape).testTag(tag)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
+        Text(desktopString(key), fontFamily = MeloXDesktopTextFontFamily, fontSize = 13.sp, fontWeight = if (prominent) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (prominent && enabled) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) .94f else .38f))
     }
 }
 
@@ -620,12 +685,15 @@ internal fun DesktopMessageDialog(titleKey: String, message: String, onDismiss: 
 @Composable
 internal fun DesktopTextDialog(title: String, message: String, onDismiss: () -> Unit,
     confirmKey: String = "ui.common.ok", enabled: Boolean = true, onConfirm: (() -> Unit)? = null) {
+    val dialogShape = com.kyant.capsule.ContinuousRoundedRectangle(18.dp)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.width(360.dp).testTag("desktop-message-dialog"), shape = RoundedCornerShape(10.dp)) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(title, fontFamily = MeloXDesktopTextFontFamily, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(message, fontFamily = MeloXDesktopTextFontFamily, fontSize = 13.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        Surface(Modifier.width(380.dp).testTag("desktop-message-dialog"), shape = dialogShape,
+            color = MaterialTheme.colorScheme.surface, shadowElevation = 24.dp,
+            border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .14f))) {
+            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(title, fontFamily = melox.ui.theme.MeloXDesktopDisplayFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(message, fontFamily = MeloXDesktopTextFontFamily, fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .78f))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
                     if (onConfirm != null) DesktopDialogButton("ui.common.cancel", enabled, onClick = onDismiss)
                     DesktopDialogButton(confirmKey, enabled, prominent = true, onClick = onConfirm ?: onDismiss)
                 }

@@ -1,13 +1,13 @@
 {
-  "source": "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
-  "source_sha256": "5fe37d11ae8921300731a2b3eb325957b8ee1a8fe0d1ffe67c96f1697535bf7e",
+  "source": "melox-macos27-rounded-squircle",
+  "source_sha256": "13ded9cfdcd325cdf088f5b729a57c42f77c385a901c6940660858d7b4577b9d",
   "size": [
-    192,
-    192
+    512,
+    512
   ],
   "resources": {
-    "desktop/src/main/resources/branding/melox-android.png": "5fe37d11ae8921300731a2b3eb325957b8ee1a8fe0d1ffe67c96f1697535bf7e",
-    "desktop/src/main/resources/branding/melox-android.ico": "cf45837602b0c85dbf15cbbb85550cb803df0cd659dfef9132fcc0e841b3bdaa"
+    "desktop/src/main/resources/branding/melox-android.png": "13ded9cfdcd325cdf088f5b729a57c42f77c385a901c6940660858d7b4577b9d",
+    "desktop/src/main/resources/branding/melox-android.ico": "485daaec7f7788c1bf20937b8eb0c2999b16b8ba85a7bdb0b433baf17984f09c"
   },
   "ico_sizes": [
     16,

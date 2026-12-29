@@ -57,7 +57,10 @@ internal fun PinnedAboutSettings() {
     val installedRelease = MeloXBuildConfig.DESKTOP_RELEASE_VERSION
     val platform = MeloXBuildConfig.DESKTOP_PLATFORM
     val checker = remember { DesktopReleaseChecker() }
-    val commit = melox.MeloXBuildConfig.BUILD_COMMIT
+    val commit = melox.MeloXBuildConfig.BUILD_COMMIT.substringBefore(' ')
+    val onExit = melox.ui.desktop.LocalMeloXAppExit.current
+    var updateProgress by remember { mutableStateOf<melox.platform.SelfUpdateProgress?>(null) }
+    var updateJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun browse(url: String) {
         runCatching { java.awt.Desktop.getDesktop().browse(URI(url)) }.onFailure { status = it.message ?: pinnedString("settings_about_open_link_failed") }
     }
@@ -114,9 +117,13 @@ internal fun PinnedAboutSettings() {
             release = null
             status = null
             try {
-                val result = checker.check(platform, installedRelease).presentation()
+                val result = checker.checkViaMirrors(platform, installedRelease, routing).presentation()
                 release = result.release
-                status = result.text
+                status = buildString {
+                    append(result.text)
+                    val notes = result.release?.notes?.trim().orEmpty()
+                    if (notes.isNotBlank()) append("\n").append(notes.take(400))
+                }
             } finally { checking = false }
         }
     }
@@ -140,9 +147,37 @@ internal fun PinnedAboutSettings() {
             it.getJSONObject("commit").getString("message")), Modifier.padding(top = 8.dp), fontSize = 12.sp, lineHeight = 18.sp)
     }
     status?.let { Text(it, Modifier.padding(top = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f)) }
-    release?.let {
+    release?.let { rel ->
+        if (rel.assetUrl != null && rel.relation == melox.update.DesktopReleaseRelation.Newer) {
+            Spacer(Modifier.height(10.dp))
+            SettingsActionButton(
+                if (melox.settings.MeloXAppLanguage.locale.language == "zh") "一键下载并自动更新 (${rel.tag})" else "Download & Auto Update (${rel.tag})",
+                Modifier.testTag("about-self-update"),
+            ) {
+                updateJob?.cancel()
+                updateJob = scope.launch {
+                    updateProgress = melox.platform.SelfUpdateProgress.Downloading("连接中", 0L, -1L)
+                    melox.platform.DesktopSelfUpdater.downloadAndVerify(rel, routing) { updateProgress = it }
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
-        SettingsActionButton(pinnedString("settings_about_open_release", it.tag), Modifier.testTag("about-open-release")) { browse(it.page) }
+        SettingsActionButton(pinnedString("settings_about_open_release", rel.tag), Modifier.testTag("about-open-release")) { browse(rel.page) }
+    }
+    updateProgress?.let { progress ->
+        melox.ui.desktop.DesktopSelfUpdateDialog(
+            state = progress,
+            onCancel = { updateJob?.cancel(); updateProgress = null },
+            onInstallNow = { zipFile, portableDir ->
+                melox.platform.DesktopSelfUpdater.launchUpdaterAndExit(zipFile, portableDir, onExit)
+                    .onFailure { err -> updateProgress = melox.platform.SelfUpdateProgress.Failed("启动更新脚本失败：${err.message}") }
+            },
+            onOpenFolder = { file ->
+                runCatching { java.awt.Desktop.getDesktop().open(file.parentFile ?: file) }
+                updateProgress = null
+            },
+            onDismiss = { updateProgress = null },
+        )
     }
     Spacer(Modifier.height(24.dp))
     var showPlayerRestore by remember { mutableStateOf(false) }

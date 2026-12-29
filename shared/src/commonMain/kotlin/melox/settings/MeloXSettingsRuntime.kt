@@ -49,6 +49,8 @@ object MeloXSettingsRuntime {
         internal set
     var desktopLayoutEnabled by mutableStateOf(false)
         internal set
+    var desktopSidebarWidthDp by mutableStateOf(224f)
+        internal set
     var closeToTrayEnabled by mutableStateOf(true)
         internal set
     var immersiveCaptionEnabled by mutableStateOf(false)
@@ -108,6 +110,13 @@ object MeloXSettingsRuntime {
         internal set
     var frostedGlassEnabled by mutableStateOf(false)
         internal set
+    /** macOS 27 Liquid Glass opacity slider (0.35 Clear Glass .. 0.92 Tinted Matte Glass). */
+    var liquidGlassOpacity by mutableStateOf(0.64f)
+        internal set
+
+    fun previewLiquidGlassOpacity(value: Float) {
+        liquidGlassOpacity = value.takeIf(Float::isFinite)?.coerceIn(0.35f, 0.92f) ?: 0.64f
+    }
     var keepScreenOn by mutableStateOf(false)
         internal set
     var screenAwakeMode by mutableStateOf(MeloXScreenAwakeMode.Disabled)
@@ -386,6 +395,8 @@ object MeloXSettingsRuntime {
         MeloXAppLanguage.initialize()
         customBackgroundPath = prefs().getString("player_custom_background_path", "").orEmpty()
         DesktopShellLayoutPreference.reload(legacyDefaultWide = true)
+        desktopSidebarWidthDp = prefs().getFloat("desktop_sidebar_width_dp", 224f).takeIf(Float::isFinite)?.coerceIn(176f, 340f) ?: 224f
+        liquidGlassOpacity = prefs().getFloat("appearance_liquid_glass_opacity", 0.64f).takeIf(Float::isFinite)?.coerceIn(0.35f, 0.92f) ?: 0.64f
         closeToTrayEnabled = prefs().getBoolean("windows_close_to_tray", true)
         immersiveCaptionEnabled = prefs().getBoolean("windows_immersive_caption", false)
         themeMode = runCatching {
@@ -476,6 +487,8 @@ object MeloXSettingsRuntime {
         transitionUiEnabled = prefs().getBoolean("transition_ui_enabled", false)
         showLyricTranslation = prefs().getBoolean("lyrics_translation", true)
         DesktopShellLayoutPreference.reload(legacyDefaultWide = true)
+        desktopSidebarWidthDp = prefs().getFloat("desktop_sidebar_width_dp", 224f).takeIf(Float::isFinite)?.coerceIn(176f, 340f) ?: 224f
+        liquidGlassOpacity = prefs().getFloat("appearance_liquid_glass_opacity", 0.64f).takeIf(Float::isFinite)?.coerceIn(0.35f, 0.92f) ?: 0.64f
         closeToTrayEnabled = prefs().getBoolean("windows_close_to_tray", true)
         immersiveCaptionEnabled = prefs().getBoolean("windows_immersive_caption", false)
         splitScreenEnabled = prefs().getBoolean("general_split_screen", true)

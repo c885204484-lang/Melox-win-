@@ -686,7 +686,24 @@ private fun AppearanceSettings() {
         }
     }
     Spacer(Modifier.height(10.dp))
-    SettingsGlassGroup { SettingsToggleRow("settings_frosted_glass", "player_frosted_glass", false) }
+    SettingsGlassGroup {
+        SettingsToggleRow("settings_frosted_glass", "player_frosted_glass", false)
+        val opacityLabel = if (melox.settings.MeloXAppLanguage.locale.language == "zh") "液态玻璃不透明度" else "Liquid Glass Opacity"
+        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(opacityLabel, Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text("${(r.liquidGlassOpacity * 100).toInt()}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            melox.ui.glass.MeloXLiquidSlider(
+                value = r.liquidGlassOpacity,
+                onValueChange = { MeloXSettingsPreferences.setFloat("appearance_liquid_glass_opacity", it) },
+                onTransientValueChange = { MeloXSettingsRuntime.previewLiquidGlassOpacity(it) },
+                valueRange = 0.35f..0.92f,
+                modifier = Modifier.fillMaxWidth().testTag("setting-appearance_liquid_glass_opacity"),
+                contentDescription = opacityLabel,
+            )
+        }
+    }
     Spacer(Modifier.height(10.dp))
     SettingsGlassGroup {
         PlayerBackgroundChoice()

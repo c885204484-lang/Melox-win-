@@ -25,13 +25,14 @@ internal class MeloXPcmMix(private val bassSwap: Boolean = true) {
         }
         for (frame in 0 until count / 4) {
             val p = ((frameOffset + frame).toDouble() / totalFrames).coerceIn(0.0, 1.0)
-            val gain = MeloXAutoMixEnvelope.gains(p, curve)
+            val outGain = MeloXAutoMixEnvelope.outgoingGain(p, curve)
+            val inGain = MeloXAutoMixEnvelope.incomingGain(p, curve)
             repeat(2) { channel ->
                 val index = frame * 4 + channel * 2
                 val av = sample(a, index).toDouble()
                 val bv = sample(b, index).toDouble()
-                val sum = (if (exchange) outgoing.filter(av, channel) else av) * gain.outgoing +
-                    (if (exchange) incoming.filter(bv, channel) else bv) * gain.incoming
+                val sum = (if (exchange) outgoing.filter(av, channel) else av) * outGain +
+                    (if (exchange) incoming.filter(bv, channel) else bv) * inGain
                 if (sum > Short.MAX_VALUE || sum < Short.MIN_VALUE) clippedSamples++
                 val value = sum.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 a[index] = value.toByte(); a[index + 1] = (value shr 8).toByte()
@@ -74,7 +75,6 @@ internal class MeloXPcmMix(private val bassSwap: Boolean = true) {
             }
         }
         fun sample(bytes: ByteArray, index: Int): Int = ((bytes[index].toInt() and 255) or (bytes[index + 1].toInt() shl 8)).toShort().toInt()
-        private fun smooth(value: Double): Double = value.coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
     }
 }
 

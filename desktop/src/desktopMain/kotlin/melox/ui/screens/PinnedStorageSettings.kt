@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
 import melox.audio.MusicQuality
 import melox.download.MeloXDownloadStore
@@ -204,6 +205,59 @@ internal fun PinnedStorageSettings() {
         enabled = !clearingTemporary) { confirmation = "temp" }
     temporaryResult?.let { text ->
         Text(text, Modifier.padding(top = 8.dp).testTag("storage-temp-result"), fontSize = 12.sp)
+    }
+    Spacer(Modifier.height(14.dp))
+    val zhBackup = melox.settings.MeloXAppLanguage.locale.language == "zh"
+    SettingsActionButton(
+        if (zhBackup) "导出歌单与设置备份 (.json)" else "Export Collections & Settings (.json)",
+        Modifier.testTag("storage-backup-export"),
+    ) {
+        scope.launch {
+            runCatching {
+                val chosen = withContext(kotlinx.coroutines.Dispatchers.Swing) {
+                    val chooser = javax.swing.JFileChooser().apply {
+                        selectedFile = java.io.File("MeloX-backup-${System.currentTimeMillis()}.json")
+                    }
+                    val owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+                    if (chooser.showSaveDialog(owner) == javax.swing.JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+                } ?: return@launch
+                val payload = withContext(Dispatchers.IO) {
+                    val json = melox.library.MeloXBackupManager.exportJson()
+                    chosen.writeText(json, Charsets.UTF_8)
+                    chosen.absolutePath
+                }
+                message = if (zhBackup) "备份已导出至：$payload（不含账号凭据）" else "Backup exported to: $payload"
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                message = err.message ?: (if (zhBackup) "导出备份失败" else "Export failed")
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    SettingsActionButton(
+        if (zhBackup) "导入歌单与设置备份 (.json)" else "Import Collections & Settings (.json)",
+        Modifier.testTag("storage-backup-import"),
+    ) {
+        scope.launch {
+            runCatching {
+                val chosen = withContext(kotlinx.coroutines.Dispatchers.Swing) {
+                    val chooser = javax.swing.JFileChooser()
+                    val owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+                    if (chooser.showOpenDialog(owner) == javax.swing.JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+                } ?: return@launch
+                val summary = withContext(Dispatchers.IO) {
+                    melox.library.MeloXBackupManager.importJson(chosen.readText(Charsets.UTF_8), mergeCollections = true)
+                }
+                message = if (zhBackup) {
+                    "导入完成：${summary.foldersCount} 个收藏夹、${summary.favoriteTracksCount} 首单曲、${summary.favoritePlaylistsCount} 个歌单、${summary.restoredSettingsCount} 项设置。"
+                } else {
+                    "Imported ${summary.foldersCount} folders, ${summary.favoriteTracksCount} tracks, ${summary.favoritePlaylistsCount} playlists."
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                message = err.message ?: (if (zhBackup) "导入备份失败" else "Import failed")
+            }
+        }
     }
     confirmation?.let { action ->
         SettingsConfirmation(pinnedString("settings_storage_confirm_${action}_title"), pinnedString("settings_storage_confirm_${action}_body"), onDismiss = { confirmation = null }) {

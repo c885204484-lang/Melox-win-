@@ -30,9 +30,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.kyant.capsule.ContinuousRoundedRectangle
 import melox.settings.MeloXFontPolicy
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
+import melox.ui.theme.MeloXColors
 import melox.ui.theme.MeloXDesktopTextFontFamily
 import kotlin.math.round
 
@@ -55,9 +57,10 @@ internal fun DesktopSettingsCheckbox(title: String, value: Boolean, tag: String,
         Row(Modifier.fillMaxWidth().heightIn(min = 26.dp).testTag(tag)
             .toggleable(value, enabled, Role.Checkbox, onChange), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            val shape = RoundedCornerShape(3.dp)
-            Box(Modifier.size(14.dp).clip(shape).background(if (value) Color(0xFFDC0011).copy(alpha = if (enabled) 1f else .4f) else MaterialTheme.colorScheme.surface)
-                .border(.65.dp, color.copy(alpha = .4f), shape), contentAlignment = Alignment.Center) {
+            val shape = RoundedCornerShape(4.dp)
+            val accent = MeloXColors.appleAccent()
+            Box(Modifier.size(15.dp).clip(shape).background(if (value) accent.copy(alpha = if (enabled) 1f else .4f) else MaterialTheme.colorScheme.surface)
+                .border(.65.dp, if (value) accent.copy(alpha = .85f) else color.copy(alpha = .36f), shape), contentAlignment = Alignment.Center) {
                 if (value) MeloXSymbolIcon(MeloXSymbol.Checkmark, size = 10, weight = FontWeight.Bold, color = Color.White)
             }
             Text(title, color = color, fontSize = 13.sp)
@@ -90,17 +93,18 @@ internal fun <T> DesktopSettingsPicker(title: String, value: T, items: List<Pair
                     .onPreviewKeyEvent {
                         if (it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) expanded = false; true } else false
                     }.focusRequester(focus).focusable(),
-                    shape = RoundedCornerShape(6.dp), shadowElevation = 8.dp,
-                    border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .2f))) {
+                    shape = ContinuousRoundedRectangle(10.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp,
+                    border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .18f))) {
+                    val accent = MeloXColors.appleAccent()
                     Column(Modifier.heightIn(max = 340.dp).desktopVerticalScroll().padding(5.dp)) {
                         items.forEachIndexed { index, (option, label) ->
                             val interaction = remember { MutableInteractionSource() }
                             val hovered by interaction.collectIsHoveredAsState()
-                            Row(Modifier.fillMaxWidth().heightIn(min = 24.dp).clip(RoundedCornerShape(4.dp))
-                                .background(if (hovered) Color(0xFFDC0011) else Color.Transparent)
+                            Row(Modifier.fillMaxWidth().heightIn(min = 26.dp).clip(ContinuousRoundedRectangle(6.dp))
+                                .background(if (hovered) accent else Color.Transparent)
                                 .testTag("settings-option:$label").semantics { selected = option == value }
                                 .hoverable(interaction).clickable(role = Role.RadioButton) { onChange(option); expanded = false }
-                                .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                                .padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Box(Modifier.width(12.dp)) { if (option == value) MeloXSymbolIcon(MeloXSymbol.Checkmark, size = 10, color = if (hovered) Color.White else MaterialTheme.colorScheme.onSurface) }
                                 Text(label, fontSize = 13.sp, color = if (hovered) Color.White else MaterialTheme.colorScheme.onSurface)
@@ -163,9 +167,10 @@ internal fun DesktopSettingsSlider(value: Float, onChange: (Float) -> Unit, onTr
                 .border(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .35f), RoundedCornerShape(6.dp)))
         }, track = {
             val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .18f)
-            Canvas(Modifier.fillMaxWidth().height(3.dp)) {
+            val accent = MeloXColors.appleAccent()
+            Canvas(Modifier.fillMaxWidth().height(3.5.dp)) {
                 drawRoundRect(trackColor, cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
-                drawRoundRect(Color(0xFFDC0011).copy(alpha = if (enabled) 1f else .4f),
+                drawRoundRect(accent.copy(alpha = if (enabled) 1f else .4f),
                     size = androidx.compose.ui.geometry.Size(size.width * ((shown - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f), size.height),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
             }
@@ -209,17 +214,18 @@ internal fun DesktopFontScopeControl(title: String, value: String, items: List<P
                     .onPreviewKeyEvent {
                         if (it.key == Key.Escape) { if (it.type == KeyEventType.KeyUp) expanded = false; true } else false
                     }.focusRequester(focus).focusable(),
-                    shape = RoundedCornerShape(6.dp), shadowElevation = 8.dp,
-                    border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .2f))) {
+                    shape = ContinuousRoundedRectangle(10.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp,
+                    border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .18f))) {
+                    val accent = MeloXColors.appleAccent()
                     Column(Modifier.desktopVerticalScroll().padding(5.dp)) {
                         items.forEach { (option, label) ->
                             val interaction = remember { MutableInteractionSource() }
                             val hovered by interaction.collectIsHoveredAsState()
-                            Row(Modifier.fillMaxWidth().heightIn(min = 24.dp).clip(RoundedCornerShape(4.dp))
-                                .background(if (hovered) Color(0xFFDC0011) else Color.Transparent)
+                            Row(Modifier.fillMaxWidth().heightIn(min = 26.dp).clip(ContinuousRoundedRectangle(6.dp))
+                                .background(if (hovered) accent else Color.Transparent)
                                 .testTag("settings-option:$label").semantics { selected = option == value }
                                 .hoverable(interaction).clickable(role = Role.RadioButton) { onChange(option); expanded = false }
-                                .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                                .padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Box(Modifier.width(12.dp)) { if (option == value) MeloXSymbolIcon(MeloXSymbol.Checkmark, size = 10, color = if (hovered) Color.White else MaterialTheme.colorScheme.onSurface) }
                                 Text(label, fontSize = 13.sp, color = if (hovered) Color.White else MaterialTheme.colorScheme.onSurface)

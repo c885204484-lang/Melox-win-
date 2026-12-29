@@ -45,7 +45,7 @@ internal object MeloXDesktopToolWindows {
 }
 
 @Composable
-internal fun MeloXDesktopToolHost(onLogin: () -> Unit) {
+internal fun MeloXDesktopToolHost(onLogin: () -> Unit, onExit: () -> Unit = {}) {
     val tool = MeloXDesktopToolWindows.active ?: return
     Dialog(onDismissRequest = MeloXDesktopToolWindows::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalTextStyle provides androidx.compose.ui.text.TextStyle(fontFamily = MeloXDesktopTextFontFamily, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)) {
@@ -54,7 +54,7 @@ internal fun MeloXDesktopToolHost(onLogin: () -> Unit) {
                 (when (tool) { DesktopTool.Recognition -> 660.dp; DesktopTool.ListenTogether -> 620.dp; DesktopTool.About -> 320.dp; DesktopTool.Licenses -> 680.dp }).coerceAtMost(maxHeight))
                 .testTag("desktop-tool:${tool.name}"), shape = RoundedCornerShape(10.dp)) {
                 if (tool == DesktopTool.About) Box {
-                    MeloXDesktopAbout()
+                    MeloXDesktopAbout(onExit = onExit)
                     Box(Modifier.align(Alignment.TopEnd).padding(10.dp)) { DesktopDialogButton("ui.common.close", tag = "desktop-about-close", onClick = MeloXDesktopToolWindows::dismiss) }
                 } else Column {
                     Row(Modifier.fillMaxWidth().padding(if (tool == DesktopTool.Recognition) 24.dp else 26.dp), verticalAlignment = Alignment.CenterVertically) {

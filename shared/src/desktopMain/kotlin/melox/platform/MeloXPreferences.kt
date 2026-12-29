@@ -31,16 +31,29 @@ actual class MeloXPreferences private constructor(private val store: PreferenceF
 }
 
 private object PreferenceFiles {
+    private val validStoreName = Regex("[A-Za-z0-9_.-]+")
+    private val canonicalDirs = ConcurrentHashMap<String, File>()
     private val stores = ConcurrentHashMap<String, PreferenceFile>()
+    private val wrapperCache = ConcurrentHashMap<String, MeloXPreferences>()
+
     fun open(name: String, secure: Boolean): PreferenceFile {
-        require(name.matches(Regex("[A-Za-z0-9_.-]+"))) { "Invalid preference store name" }
-        val root = File(meloXDataDir()).canonicalFile
+        require(name.matches(validStoreName)) { "Invalid preference store name" }
+        val rawDir = meloXDataDir()
+        val root = canonicalDirs.computeIfAbsent(rawDir) { File(it).canonicalFile }
         return stores.computeIfAbsent("$root:$secure:$name") {
             if (secure) PreferenceFile.secure(root, name, DesktopSecretProtection.current)
             else PreferenceFile(File(root, "prefs_$name.properties"))
         }
     }
+
+    fun preferences(name: String, secure: Boolean): MeloXPreferences {
+        val rawDir = meloXDataDir()
+        val root = canonicalDirs.computeIfAbsent(rawDir) { File(it).canonicalFile }
+        return wrapperCache.computeIfAbsent("$root:$secure:$name") {
+            if (secure) MeloXPreferences.secure(name) else MeloXPreferences(name)
+        }
+    }
 }
 
-actual fun getPreferences(name: String): MeloXPreferences = MeloXPreferences(name)
-actual fun getSecurePreferences(legacyName: String): MeloXPreferences = MeloXPreferences.secure(legacyName)
+actual fun getPreferences(name: String): MeloXPreferences = PreferenceFiles.preferences(name, secure = false)
+actual fun getSecurePreferences(legacyName: String): MeloXPreferences = PreferenceFiles.preferences(legacyName, secure = true)

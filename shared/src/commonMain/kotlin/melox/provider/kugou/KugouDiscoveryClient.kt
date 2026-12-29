@@ -247,9 +247,9 @@ class KugouDiscoveryClient(
         val albumAudioId = firstLong(item, "album_audio_id", "MixSongID", "mixsongid", "AlbumAudioID", "Audioid", "audio_id")
             .takeIf { it > 0 }
         val artwork = kugouArtworkUrl(item)
-        val durationSeconds = firstLong(item, "Duration", "duration", "time_length").takeIf { it > 0 }
+        val durationMs = kugouTrackNodeDurationMs(item)
         val artists = singerName
-            .split(Regex("\\s*(?:、|/|&|,|;|；)\\s*"))
+            .split(KugouArtistSplitRegex)
             .map(String::trim)
             .filter(String::isNotBlank)
             .ifEmpty { listOf("未知歌手") }
@@ -266,7 +266,7 @@ class KugouDiscoveryClient(
                 )
             },
             artworkUrl = artwork,
-            durationMs = durationSeconds?.times(1_000L),
+            durationMs = durationMs,
             providerMetadata = ProviderTrackMetadata.Kugou(
                 hash = hash,
                 albumAudioId = albumAudioId,

@@ -56,7 +56,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -195,6 +200,16 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
                         is melox.ui.navigation.MeloXCollectionTarget.Playlist -> melox.ui.screens.PlaylistDetailScreen(
                             melox.library.NeteasePlaylistSummary(target.id, target.name, null, 0, ""),
                             onBack = melox.ui.navigation.MeloXCollectionLaunchBus::dismiss)
+                        is melox.ui.navigation.MeloXCollectionTarget.ProviderPlaylist -> melox.ui.screens.PlaylistDetailScreen(
+                            target.summary,
+                            onBack = melox.ui.navigation.MeloXCollectionLaunchBus::dismiss)
+                        is melox.ui.navigation.MeloXCollectionTarget.FavoriteFolder -> melox.ui.desktop.MeloXDesktopFavoriteFolderDetail(
+                            target.folderId,
+                            onBack = melox.ui.navigation.MeloXCollectionLaunchBus::dismiss)
+                        is melox.ui.navigation.MeloXCollectionTarget.FavoriteSongs -> melox.ui.desktop.MeloXDesktopFavoriteSongsDetail(
+                            onBack = melox.ui.navigation.MeloXCollectionLaunchBus::dismiss)
+                        is melox.ui.navigation.MeloXCollectionTarget.SavedPlaylists -> melox.ui.desktop.MeloXDesktopSavedPlaylistsView(
+                            onBack = melox.ui.navigation.MeloXCollectionLaunchBus::dismiss)
                     } }
                 }
             }
@@ -318,7 +333,38 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
     }
 
     val playerOpen = playerTransitionState.currentState || playerTransitionState.targetState
-    melox.ui.player.MeloXImmersivePlaybackEffect(hasMedia && playerOpen && MeloXSettingsRuntime.immersivePlaybackEnabled)
+    val playbackOutputState by melox.playback.MeloXPlaybackOutput.state.collectAsState()
+    val windowChrome = melox.ui.desktop.LocalMeloXWindowChrome.current
+    val windowPlacement = windowChrome?.state?.placement
+    var playerImmersive by remember { mutableStateOf(false) }
+    var immersiveDismissedByEsc by remember { mutableStateOf(false) }
+    LaunchedEffect(playerOpen, hasMedia, windowPlacement, MeloXSettingsRuntime.immersivePlaybackEnabled, immersiveDismissedByEsc) {
+        if (!playerOpen || !hasMedia) {
+            playerImmersive = false
+            immersiveDismissedByEsc = false
+        } else {
+            val explicitFullscreen = windowPlacement == androidx.compose.ui.window.WindowPlacement.Fullscreen
+            // Ordinary window maximization preserves the caption and Windows taskbar;
+            // only explicit fullscreen or the user's Immersive Playback setting activates fullscreen immersion.
+            if (!immersiveDismissedByEsc && (explicitFullscreen || MeloXSettingsRuntime.immersivePlaybackEnabled)) {
+                playerImmersive = true
+            }
+        }
+    }
+    val playerImmersiveActive = hasMedia && playerOpen && playerImmersive
+    melox.ui.player.MeloXImmersivePlaybackEffect(playerImmersiveActive)
+    LaunchedEffect(playerImmersiveActive, immersiveDismissedByEsc) {
+        if (!playerImmersiveActive && immersiveDismissedByEsc) {
+            androidx.compose.runtime.withFrameNanos { }
+            val chrome = windowChrome ?: return@LaunchedEffect
+            if (chrome.state.placement == androidx.compose.ui.window.WindowPlacement.Fullscreen ||
+                chrome.scope.window.placement == androidx.compose.ui.window.WindowPlacement.Fullscreen
+            ) {
+                chrome.scope.window.placement = androidx.compose.ui.window.WindowPlacement.Floating
+                chrome.state.placement = androidx.compose.ui.window.WindowPlacement.Floating
+            }
+        }
+    }
     LaunchedEffect(searchLaunch) {
         if (searchLaunch != null) {
             closePlayer()
@@ -335,10 +381,13 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
     SideEffect { melox.ui.navigation.MeloXRootFocus.requester = rootFocus }
     DisposableEffect(Unit) { onDispose { melox.ui.navigation.MeloXRootFocus.requester = null } }
     LaunchedEffect(Unit) { rootFocus.requestFocus() }
-    LaunchedEffect(playerOpen, currentTrack?.id) {
-        // Selecting an upcoming row removes that focused row from the list.
-        // Give Escape a resident target after the selection and after reopening.
-        if (playerOpen) rootFocus.requestFocus()
+    LaunchedEffect(playerOpen, playerImmersiveActive, currentTrack?.id, playbackOutputState.isPlaying) {
+        // 切歌、打开播放器或切换播放/暂停时，只向 Compose 的 rootFocus 请求焦点；
+        // 严禁调用 window.requestFocusInWindow()，否则会把 AWT 焦点从 SkiaLayer 抢到顶层 JFrame 导致键盘事件丢失。
+        if (playerOpen) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { rootFocus.requestFocus() }
+        }
     }
     LaunchedEffect(selectedSourceId, hasMedia, heartModeLaunchAttempted) {
         if (heartModeLaunchAttempted || hasMedia || selectedSourceId.builtIn != MusicSource.Netease) return@LaunchedEffect
@@ -364,7 +413,7 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
-                if (!currentChromeCoupled || MeloXSettingsPreferences.boolean("general_disable_auto_tabbar_shrink", false)) return Offset.Zero
+                if (!currentChromeCoupled || MeloXSettingsRuntime.disableAutomaticTabBarShrink) return Offset.Zero
                 val y = available.y
                 if (y < 0f) {
                     if (scrollAccumulator > 0f) scrollAccumulator = 0f
@@ -419,8 +468,8 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
     LaunchedEffect(MeloXSettingsRuntime.themeMode) {
         if (MeloXSettingsRuntime.themeMode != melox.settings.MeloXThemeMode.System) return@LaunchedEffect
         while (true) {
-            kotlinx.coroutines.delay(750)
-            val current = desktopSystemDark() ?: composeDark
+            kotlinx.coroutines.delay(2_000L)
+            val current = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { desktopSystemDark() } ?: composeDark
             if (current != systemDark) systemDark = current
         }
     }
@@ -428,10 +477,26 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
     MaterialTheme(
         colorScheme = (if (resolvedTheme == melox.settings.MeloXResolvedTheme.Light) meloXLightScheme() else meloXDarkScheme()).let { scheme ->
             if (!MeloXSettingsRuntime.desktopLayoutEnabled) scheme
-            else if (resolvedTheme == melox.settings.MeloXResolvedTheme.Light) scheme.copy(background = Color(0xFFF6F6F6), surface = Color.White,
-                onSurface = Color(0xFF202020), onBackground = Color(0xFF202020))
-            else scheme.copy(background = Color(0xFF1E1E1E), surface = Color(0xFF17171A),
-                onSurface = Color(0xFFF0F0F0), onBackground = Color(0xFFDDDDDD))
+            else if (resolvedTheme == melox.settings.MeloXResolvedTheme.Light) scheme.copy(
+                primary = MeloXColors.AppleMusicAccentLight,
+                background = MeloXColors.MacLightCanvas,
+                surface = MeloXColors.MacLightElevated,
+                surfaceVariant = MeloXColors.MacLightSurfaceVariant,
+                onSurface = Color(0xFF1D1D1F),
+                onBackground = Color(0xFF1D1D1F),
+                onSurfaceVariant = Color(0x991D1D1F),
+                outlineVariant = MeloXColors.MacLightHairline,
+            )
+            else scheme.copy(
+                primary = MeloXColors.AppleMusicAccentDark,
+                background = MeloXColors.MacDarkCanvas,
+                surface = MeloXColors.MacDarkElevated,
+                surfaceVariant = MeloXColors.MacDarkSurfaceVariant,
+                onSurface = Color(0xFFF5F5F7),
+                onBackground = Color(0xFFF5F5F7),
+                onSurfaceVariant = Color(0x99EBEBF5),
+                outlineVariant = MeloXColors.MacDarkHairline,
+            )
         },
         typography = melox.ui.theme.MeloXMaterialTypography,
         shapes = melox.ui.theme.MeloXMaterialShapes,
@@ -439,10 +504,12 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
         CompositionLocalProvider(
             androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground,
             melox.ui.desktop.LocalDesktopPageAppearanceChoiceAllowed provides pageAppearanceAllowed,
+            melox.ui.desktop.LocalMeloXAppExit provides onExit,
         ) {
-        if (MeloXSettingsRuntime.desktopLayoutEnabled) melox.ui.desktop.MeloXDesktopToolHost {
-            settingsRouteRequest = "NeteaseLogin"; selectedTab = AppTab.Settings
-        }
+        if (MeloXSettingsRuntime.desktopLayoutEnabled) melox.ui.desktop.MeloXDesktopToolHost(
+            onLogin = { settingsRouteRequest = "NeteaseLogin"; selectedTab = AppTab.Settings },
+            onExit = onExit,
+        )
         if (onboarding.stage == melox.legal.MeloXOnboardingStage.Complete) melox.ui.screens.RemoteCompatibilityNotice()
         clipboardInvitation?.let { invitation ->
             androidx.compose.runtime.key(invitation) {
@@ -491,29 +558,175 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
                 },
             )
         }
-        melox.ui.desktop.MeloXWindowFrame(playerVisible = playerOpen) {
+        val shellBackDispatcher = remember { melox.ui.navigation.MeloXBackDispatcher() }
+        val handleEscape: () -> Boolean = {
+            when {
+                collectionTarget != null -> {
+                    if (!collectionBackDispatcher.dispatch()) melox.ui.navigation.MeloXCollectionLaunchBus.dismiss()
+                    true
+                }
+                playerOpen -> {
+                    when {
+                        playerBackDispatcher.dispatch() -> Unit
+                        playerImmersiveActive -> {
+                            immersiveDismissedByEsc = true
+                            playerImmersive = false
+                        }
+                        else -> closePlayer()
+                    }
+                    true
+                }
+                messagesVisible -> {
+                    messagesVisible = false
+                    true
+                }
+                shellBackDispatcher.dispatch() -> true
+                backDispatchers.getValue(selectedTab).dispatch() -> true
+                selectedTab != backTab -> {
+                    tabBarMinimized = false
+                    selectedTab = backTab
+                    true
+                }
+                else -> false
+            }
+        }
+        val currentHandleEscape by androidx.compose.runtime.rememberUpdatedState(handleEscape)
+        val currentInterceptPlayerEscape by androidx.compose.runtime.rememberUpdatedState(playerOpen || playerImmersiveActive)
+        val escapeBridge = melox.ui.desktop.LocalMeloXWindowEscapeBridge.current
+        DisposableEffect(escapeBridge) {
+            escapeBridge?.onEscape = { currentHandleEscape() }
+            escapeBridge?.shouldInterceptWindowEscape = { currentInterceptPlayerEscape }
+            onDispose {
+                escapeBridge?.onEscape = null
+                escapeBridge?.shouldInterceptWindowEscape = { false }
+            }
+        }
+        melox.ui.desktop.MeloXWindowFrame(
+            playerVisible = playerOpen,
+            hideCaption = playerImmersiveActive,
+            onMaximizeRequested = {
+                if (hasMedia && playerOpen && MeloXSettingsRuntime.immersivePlaybackEnabled) {
+                    immersiveDismissedByEsc = false
+                    playerImmersive = true
+                    true
+                } else false
+            },
+        ) {
         CompositionLocalProvider(melox.ui.screens.LocalMeloXPlayerClosing provides playerClosingIntent) {
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             val sharedScope = this
+            var preMuteVolume by remember { mutableFloatStateOf(0.8f) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .meloXTrackPointerMode()
                     .background(MaterialTheme.colorScheme.background)
                     .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyUp || event.key != Key.Escape) return@onPreviewKeyEvent false
-                        when {
-                            collectionTarget != null -> if (!collectionBackDispatcher.dispatch()) melox.ui.navigation.MeloXCollectionLaunchBus.dismiss()
-                            playerOpen -> if (!playerBackDispatcher.dispatch()) closePlayer()
-                            messagesVisible -> messagesVisible = false
-                            backDispatchers.getValue(selectedTab).dispatch() -> Unit
-                            selectedTab != backTab -> {
-                                tabBarMinimized = false
-                                selectedTab = backTab
-                            }
-                            else -> return@onPreviewKeyEvent false
+                        val isEscape = event.key == Key.Escape || event.key.nativeKeyCode == java.awt.event.KeyEvent.VK_ESCAPE
+                        if (event.type == KeyEventType.KeyUp && isEscape) {
+                            return@onPreviewKeyEvent handleEscape()
                         }
-                        true
+                        // Ctrl+F / F11 / Ctrl+Left / Ctrl+Right work reliably across views without stealing plain typing.
+                        if (event.type == KeyEventType.KeyDown) {
+                            val ctrl = event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+                            when {
+                                ctrl && event.key == Key.F -> {
+                                    closePlayer()
+                                    melox.ui.navigation.MeloXCollectionLaunchBus.dismiss()
+                                    selectedTab = AppTab.Search
+                                    return@onPreviewKeyEvent true
+                                }
+                                ctrl && event.key == Key.DirectionLeft -> {
+                                    PlaybackCommands.playerController()?.previous()
+                                    return@onPreviewKeyEvent true
+                                }
+                                ctrl && event.key == Key.DirectionRight -> {
+                                    PlaybackCommands.playerController()?.next()
+                                    return@onPreviewKeyEvent true
+                                }
+                                !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && event.key == Key.F11 -> {
+                                    if (playerOpen && hasMedia) {
+                                        val next = !playerImmersiveActive
+                                        immersiveDismissedByEsc = !next
+                                        playerImmersive = next
+                                    } else {
+                                        windowChrome?.toggleMaximized()
+                                    }
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
+                        }
+                        false
+                    }
+                    .onKeyEvent { event ->
+                        // Unmodified media shortcuts are handled on bubble-up (onKeyEvent) so focused TextFields
+                        // always consume Space/M/Arrow keys first.
+                        if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) {
+                            return@onKeyEvent false
+                        }
+                        val controller = PlaybackCommands.playerController()
+                        when (event.key) {
+                            Key.Spacebar -> {
+                                if (hasMedia && controller != null) {
+                                    controller.togglePlay()
+                                    true
+                                } else false
+                            }
+                            Key.M -> {
+                                if (hasMedia) {
+                                    val cur = melox.player.AudioPlayer.volumeLevel.value
+                                    val next = if (cur > 0.001f) {
+                                        preMuteVolume = cur
+                                        0f
+                                    } else preMuteVolume.coerceIn(0.1f, 1f)
+                                    if (controller != null) controller.setVolume(next, persist = true)
+                                    else {
+                                        melox.player.AudioPlayer.setVolume(next)
+                                        melox.playback.MeloXPlaybackModePreferences.setVolume(next)
+                                    }
+                                    true
+                                } else false
+                            }
+                            Key.DirectionLeft -> {
+                                if (hasMedia && controller != null) {
+                                    val pos = (melox.player.AudioPlayer.getCurrentPositionMs() - 5_000L).coerceAtLeast(0L)
+                                    controller.seekTo(pos)
+                                    true
+                                } else false
+                            }
+                            Key.DirectionRight -> {
+                                if (hasMedia && controller != null) {
+                                    val dur = melox.player.AudioPlayer.getDurationMs().coerceAtLeast(0L)
+                                    val nextPos = (melox.player.AudioPlayer.getCurrentPositionMs() + 5_000L)
+                                        .let { if (dur > 0L) it.coerceAtMost(dur) else it }
+                                    controller.seekTo(nextPos)
+                                    true
+                                } else false
+                            }
+                            Key.DirectionUp -> {
+                                if (playerOpen && hasMedia) {
+                                    val next = (melox.player.AudioPlayer.volumeLevel.value + 0.05f).coerceIn(0f, 1f)
+                                    if (controller != null) controller.setVolume(next, persist = true)
+                                    else {
+                                        melox.player.AudioPlayer.setVolume(next)
+                                        melox.playback.MeloXPlaybackModePreferences.setVolume(next)
+                                    }
+                                    true
+                                } else false
+                            }
+                            Key.DirectionDown -> {
+                                if (playerOpen && hasMedia) {
+                                    val next = (melox.player.AudioPlayer.volumeLevel.value - 0.05f).coerceIn(0f, 1f)
+                                    if (controller != null) controller.setVolume(next, persist = true)
+                                    else {
+                                        melox.player.AudioPlayer.setVolume(next)
+                                        melox.playback.MeloXPlaybackModePreferences.setVolume(next)
+                                    }
+                                    true
+                                } else false
+                            }
+                            else -> false
+                        }
                     }
                     .focusRequester(rootFocus)
                     .focusable(),
@@ -532,8 +745,10 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(32.dp)
                     alpha = 1f - .24f * p
                 }) {
-                CompositionLocalProvider(melox.ui.glass.LocalMeloXLayerBackdrop provides pageBackdrop) {
-                CompositionLocalProvider(melox.ui.glass.LocalMeloXLayerBackdrop provides null) {
+                CompositionLocalProvider(
+                    melox.ui.glass.LocalMeloXLayerBackdrop provides null,
+                    LocalMeloXBackDispatcher provides shellBackDispatcher,
+                ) {
                 melox.ui.desktop.MeloXInterfaceLayout(
                     hasMedia = hasMedia, selectedTab = selectedTab, source = selectedSource,
                     libraryPage = desktopLibraryRoute.page,
@@ -596,7 +811,6 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
                         )
                     }
                     }
-                }
                 }
                 }
                 }
@@ -678,6 +892,13 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
                             },
                             navState = null,
                             onDismiss = closePlayer,
+                            immersiveFullscreen = playerImmersiveActive,
+                            onEnterImmersive = if (windowChrome != null) {
+                                {
+                                    immersiveDismissedByEsc = false
+                                    playerImmersive = true
+                                }
+                            } else null,
                             sharedTransitionScope = sharedScope,
                             animatedVisibilityScope = playerVisibility,
                             playerExpanded = playerTransitionState.currentState,
@@ -702,7 +923,11 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
                         }
                     }
                 }
-                if (!MeloXSettingsRuntime.desktopLayoutEnabled) collectionLayer()
+                if (!MeloXSettingsRuntime.desktopLayoutEnabled) {
+                    Box(Modifier.fillMaxSize().padding(top = melox.ui.desktop.LocalMeloXCaptionInset.current)) {
+                        collectionLayer()
+                    }
+                }
                 }
                 if (MeloXSettingsRuntime.performanceOverlayEnabled) {
                     MeloXPerformanceOverlay(Modifier.align(Alignment.TopEnd).zIndex(30f))
@@ -728,7 +953,7 @@ fun MeloXApp(onExit: () -> Unit = { kotlin.system.exitProcess(0) }) {
         } else when (onboarding.stage) {
             melox.legal.MeloXOnboardingStage.Legal -> melox.ui.legal.MeloXFirstLaunchLegalConsent(
                 onAgree = onboarding::agreeLegal, onDecline = onExit,
-                onOpenProject = { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("https://github.com/lladlam/MeloX-Android")) } },
+                onOpenProject = { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(melox.MeloXBuildConfig.DESKTOP_PLATFORM.repositoryUrl)) } },
             )
             melox.legal.MeloXOnboardingStage.Connect -> melox.ui.legal.MeloXConnectServiceDialog(
                 appearanceChoice = { melox.ui.desktop.DesktopPageAppearanceChoice("compact-onboarding-page_appearance") },
@@ -859,30 +1084,65 @@ private fun TabContent(
     }
 }
 
-private fun desktopSystemDark(): Boolean? {
-    val property = runCatching {
-        val toolkit = Class.forName("java.awt.Toolkit").getMethod("getDefaultToolkit").invoke(null)
-        toolkit.javaClass.getMethod("getDesktopProperty", String::class.java)
-            .invoke(toolkit, "awt.os.theme") as? String
-    }.getOrNull()
-    if (property != null) {
-        return when {
-            property.contains("dark", ignoreCase = true) -> true
-            property.contains("light", ignoreCase = true) -> false
-            else -> null
-        }
+private object DesktopSystemThemeProbe {
+    private val toolkitAndGetter: Pair<Any, java.lang.reflect.Method>? by lazy {
+        runCatching {
+            val toolkit = Class.forName("java.awt.Toolkit").getMethod("getDefaultToolkit").invoke(null)
+            val getter = toolkit.javaClass.getMethod("getDesktopProperty", String::class.java)
+            toolkit to getter
+        }.getOrNull()
     }
-    if (!System.getProperty("os.name").orEmpty().lowercase().contains("linux")) return null
-    return runCatching {
-        val process = ProcessBuilder("gsettings", "get", "org.gnome.desktop.interface", "color-scheme").start()
-        val value = process.inputStream.bufferedReader().readText()
-        when {
-            value.contains("prefer-dark") -> true
-            value.contains("prefer-light") || value.contains("default") -> false
-            else -> null
+    private val osName: String = System.getProperty("os.name").orEmpty().lowercase()
+    private val isWindows: Boolean = osName.contains("win")
+    private val isLinux: Boolean = osName.contains("linux")
+
+    fun queryDark(): Boolean? {
+        if (isWindows) {
+            runCatching {
+                val value = com.sun.jna.platform.win32.Advapi32Util.registryGetIntValue(
+                    com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER,
+                    "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                    "AppsUseLightTheme",
+                )
+                return value == 0
+            }
         }
-    }.getOrNull()
+        val property = toolkitAndGetter?.let { (toolkit, getter) ->
+            runCatching { getter.invoke(toolkit, "awt.os.theme") as? String }.getOrNull()
+        }
+        if (property != null) {
+            return when {
+                property.contains("dark", ignoreCase = true) -> true
+                property.contains("light", ignoreCase = true) -> false
+                else -> null
+            }
+        }
+        if (!isLinux) return null
+        return runCatching {
+            val process = ProcessBuilder("gsettings", "get", "org.gnome.desktop.interface", "color-scheme").start()
+            try {
+                val finished = process.waitFor(1_500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                if (!finished) {
+                    process.destroyForcibly()
+                    return@runCatching null
+                }
+                val value = process.inputStream.bufferedReader().use { it.readText() }
+                when {
+                    value.contains("prefer-dark") -> true
+                    value.contains("prefer-light") || value.contains("default") -> false
+                    else -> null
+                }
+            } finally {
+                runCatching { process.inputStream.close() }
+                runCatching { process.errorStream.close() }
+                runCatching { process.outputStream.close() }
+                if (process.isAlive) process.destroyForcibly()
+            }
+        }.getOrNull()
+    }
 }
+
+private fun desktopSystemDark(): Boolean? = DesktopSystemThemeProbe.queryDark()
 
 private fun meloXDarkScheme() = darkColorScheme(
     primary = MeloXColors.Primary,

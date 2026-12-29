@@ -44,6 +44,35 @@ val extractPinnedGlassGeometry by tasks.registering(Sync::class) {
     }
 }
 
+val meloXVersion = providers.gradleProperty("melox.version").orElse("1.0.1").get()
+val isWindowsHost = System.getProperty("os.name").orEmpty().lowercase().contains("win")
+val portableExternalDecoder = providers.gradleProperty("meloxPortableExternalDecoder")
+    .map { it.equals("true", ignoreCase = true) }.orElse(false).get()
+
+val generateBuildInfo by tasks.registering {
+    val outputDir = layout.buildDirectory.dir("generated/buildInfo")
+    val explicitBuildInfo = file("src/main/resources/parity/build-info.properties")
+    inputs.property("meloXVersion", meloXVersion)
+    outputs.dir(outputDir)
+    doLast {
+        val target = outputDir.get().file("parity/build-info.properties").asFile
+        if (explicitBuildInfo.isFile) {
+            target.delete()
+            return@doLast
+        }
+        val commit = runCatching {
+            val proc = ProcessBuilder("git", "rev-parse", "--short=12", "HEAD")
+                .directory(rootProject.projectDir)
+                .redirectErrorStream(true)
+                .start()
+            val out = proc.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
+            if (proc.waitFor() == 0 && out.matches(Regex("[0-9a-fA-F]{7,40}"))) out else "local"
+        }.getOrDefault("local")
+        target.parentFile.mkdirs()
+        target.writeText("release.version=$meloXVersion\ncommit=$commit\n", Charsets.UTF_8)
+    }
+}
+
 kotlin {
     jvm("desktop") {
         compilerOptions {
@@ -55,6 +84,7 @@ kotlin {
         val desktopMain by getting {
             kotlin.srcDir(extractPinnedGlassGeometry)
             resources.srcDir("src/main/resources")
+            resources.srcDir(generateBuildInfo.map { layout.buildDirectory.dir("generated/buildInfo") })
             dependencies {
                 implementation(project(":shared"))
                 implementation(libs.kotlinx.coroutines)
@@ -82,6 +112,21 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     doFirst { testHome.get().asFile.mkdirs() }
 }
 
+tasks.named<ProcessResources>("desktopProcessResources") {
+    dependsOn(generateBuildInfo)
+    duplicatesStrategy = org.gradle.api.file.DuplicatesStrategy.INCLUDE
+    if (isWindowsHost) {
+        // Strip 172 MB Linux ELF ffmpeg from Windows artifacts.
+        exclude("decoder/ffmpeg")
+        if (portableExternalDecoder) {
+            // Portable bundles place ffmpeg.exe directly beside app/ so runtime launches it in-place without %TEMP% extraction.
+            exclude("decoder/ffmpeg.exe")
+        }
+    } else {
+        exclude("decoder/ffmpeg.exe")
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "melox.MainKt"
@@ -89,7 +134,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "MeloX-Desktop"
-            packageVersion = "1.0.0"
+            packageVersion = meloXVersion
             description = "MeloX Music Player for Windows"
             vendor = "MeloX"
             modules(
@@ -106,7 +151,7 @@ compose.desktop {
             windows {
                 iconFile.set(project.file("src/main/resources/branding/melox-android.ico"))
                 menuGroup = "MeloX"
-                upgradeUuid = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                upgradeUuid = "7e4c9a21-8b3d-4f62-9c15-2d8a4b6e90f3"
                 perUserInstall = true
                 dirChooser = true
             }
@@ -305,6 +350,28 @@ tasks.register<JavaExec>("auditDesktopGlass") {
     systemProperty("java.awt.headless", "true")
     systemProperty("user.home", layout.buildDirectory.dir("verification/desktop-glass-home").get().asFile.absolutePath)
     args(layout.buildDirectory.dir("verification/desktop-glass").get().asFile.absolutePath)
+}
+
+tasks.register<Copy>("preparePortableBundle") {
+    group = "distribution"
+    description = "Assemble a slim Windows portable MeloX-Desktop bundle with external decoder/ffmpeg.exe and GPLv3 notices."
+    dependsOn("createDistributable")
+    from(layout.buildDirectory.dir("compose/binaries/main/app/MeloX-Desktop"))
+    into(layout.buildDirectory.dir("releases/MeloX-Desktop"))
+    doLast {
+        val outDir = layout.buildDirectory.dir("releases/MeloX-Desktop").get().asFile
+        if (isWindowsHost && portableExternalDecoder) {
+            val decoderOut = File(outDir, "app/decoder").apply { mkdirs() }
+            file("src/main/resources/decoder/ffmpeg.exe").takeIf(File::isFile)
+                ?.copyTo(File(decoderOut, "ffmpeg.exe"), overwrite = true)
+            file("src/main/resources/decoder/manifest.json").takeIf(File::isFile)
+                ?.copyTo(File(decoderOut, "manifest.json"), overwrite = true)
+        }
+        rootProject.file("LICENSE").takeIf(File::isFile)
+            ?.copyTo(File(outDir, "LICENSE"), overwrite = true)
+        rootProject.file("THIRD_PARTY_NOTICES.txt").takeIf(File::isFile)
+            ?.copyTo(File(outDir, "THIRD_PARTY_NOTICES.txt"), overwrite = true)
+    }
 }
 
 // No SMTC DLL is fetched or bundled by default. A locally built, hash-pinned candidate

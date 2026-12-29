@@ -3,12 +3,16 @@ package melox.network
 import melox.platform.meloXCacheDir
 
 import java.io.File
+import java.util.concurrent.TimeUnit
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 
 /** One process-wide connection pool, dispatcher and bounded HTTP cache. */
 object MeloXHttpClient {
     private val base = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .addInterceptor(DesktopTrafficInterceptor())
         .addInterceptor(NeteaseRequestGovernor())
         .build()

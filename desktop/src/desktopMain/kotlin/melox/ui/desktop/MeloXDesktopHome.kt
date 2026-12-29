@@ -1,8 +1,14 @@
 package melox.ui.desktop
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,6 +30,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.launch
 import melox.layout.meloXDesktopShelfWidth
+import melox.library.AppCollectionsStore
+import melox.library.MeloXCollectionsStore
 import melox.library.NeteaseHomeContent
 import melox.library.NeteasePlaylistSummary
 import melox.model.SearchSong
@@ -40,7 +50,9 @@ import melox.player.AudioPlayer
 import melox.settings.MeloXSettingsRuntime
 import melox.ui.foundation.MeloXSymbol
 import melox.ui.foundation.MeloXSymbolIcon
+import melox.ui.navigation.MeloXPointerMode
 import melox.ui.screens.MeloXBrowseArtworkImage
+import melox.ui.theme.MeloXColors
 import melox.ui.theme.MeloXDesktopDisplayFontFamily
 import melox.ui.theme.MeloXDesktopTextFontFamily
 
@@ -66,6 +78,7 @@ internal fun MeloXDesktopHome(content: NeteaseHomeContent?, recentSongs: List<Se
     onOpenLocalRecommendation: (melox.music.model.MusicTrack) -> Unit = {}, onPlayLocalRecommendation: (melox.music.model.MusicTrack) -> Unit = {}) {
     val reserved = 0
     val currentTrack by AudioPlayer.currentTrack.collectAsState()
+    val collections by MeloXCollectionsStore.snapshot.collectAsState()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val wheelScale = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.toPx() }
@@ -80,8 +93,13 @@ internal fun MeloXDesktopHome(content: NeteaseHomeContent?, recentSongs: List<Se
         LazyColumn(Modifier.fillMaxSize().padding(top = 52.dp).desktopPromotedDragScroll(listState).testTag("desktop-home-scroll"), state = listState,
             contentPadding = PaddingValues(start = 52.dp, end = 52.dp, top = 22.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(32.dp)) {
-            item("title") { Text(desktopString("ui.navigation.home"), Modifier.height(55.dp).wrapContentHeight(unbounded = true),
-                fontFamily = MeloXDesktopDisplayFontFamily, fontSize = 46.sp, lineHeight = 55.sp, fontWeight = FontWeight.Bold) }
+            item("title") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(desktopString("ui.navigation.home"), Modifier.height(48.dp).wrapContentHeight(unbounded = true),
+                        fontFamily = MeloXDesktopDisplayFontFamily, fontSize = 38.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold)
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                }
+            }
             item("quick-actions") {
                 HomeSection(desktopString("ui.home.section.quick_actions"), desktopPlatformString("daily-history"), onDailyHistory) {
                     DesktopHomePagingShelf(quickActions, { it.key }, heroWidth, 20.dp, reserved, "actions") { action ->
@@ -100,9 +118,11 @@ internal fun MeloXDesktopHome(content: NeteaseHomeContent?, recentSongs: List<Se
             if (localRecommendations.isNotEmpty()) item("local-recommendations") {
                 HomeSection(desktopPlatformString("home-for-you-melox"), desktopPlatformString("home-local-algorithm")) {
                     DesktopHomePagingShelf(localRecommendations, { it.id.value }, mediaWidth, 24.dp, reserved, "local") { track ->
+                        val fav = track.id in collections.favoriteTrackIds
                         DesktopHomeMediaCard(track.title, track.artistText, track.artworkUrl, mediaWidth,
                             "desktop-home-local:${track.id.sourceId.value}/${track.id.value}",
-                            onOpen = { onOpenLocalRecommendation(track) }, onPlay = { onPlayLocalRecommendation(track) })
+                            onOpen = { onOpenLocalRecommendation(track) }, onPlay = { onPlayLocalRecommendation(track) },
+                            isFavorited = fav, onToggleFavorite = { MeloXCollectionsStore.toggleTrackFavorite(track) })
                     }
                 }
             }
@@ -110,7 +130,10 @@ internal fun MeloXDesktopHome(content: NeteaseHomeContent?, recentSongs: List<Se
                 HomeSection(desktopString("ui.home.section.recommended_playlists")) {
                     if (content?.playlists?.isNotEmpty() == true) {
                         DesktopHomePagingShelf(content.playlists.take(7), { it.id }, heroWidth, 20.dp, reserved, "hero") { playlist ->
-                            DesktopHomeHeroPlaylist(playlist, heroWidth) { onPlaylist(playlist) }
+                            val key = MeloXCollectionsStore.keyFor(playlist)
+                            val fav = key in collections.favoritePlaylistKeys
+                            DesktopHomeHeroPlaylist(playlist, heroWidth, isFavorited = fav,
+                                onToggleFavorite = { MeloXCollectionsStore.togglePlaylistFavorite(playlist) }) { onPlaylist(playlist) }
                         }
                     } else if (loading) Spacer(Modifier.height(270.dp))
                 }
@@ -119,19 +142,25 @@ internal fun MeloXDesktopHome(content: NeteaseHomeContent?, recentSongs: List<Se
             if (MeloXSettingsRuntime.listeningHistoryEnabled && history.isNotEmpty()) item("history") {
                 HomeSection(desktopString("ui.navigation.library.history")) {
                     DesktopHomePagingShelf(history, { it.id }, mediaWidth, 24.dp, reserved, "history") { song ->
+                        val track = remember(song) { AppCollectionsStore.trackFromSearchSong(song) }
+                        val fav = track.id in collections.favoriteTrackIds
                         DesktopHomeMediaCard(song.name, song.artists, song.artworkUrl, mediaWidth, "desktop-home-track:${song.id}",
                             onOpen = { melox.ui.navigation.MeloXCollectionLaunchBus.open(
                                  melox.ui.navigation.MeloXCollectionTarget.Song(song.id, song)) },
-                            onPlay = { melox.playback.PlaybackCommands.playQueue(history, song.id) })
+                            onPlay = { melox.playback.PlaybackCommands.playQueue(history, song.id) },
+                            isFavorited = fav, onToggleFavorite = { MeloXCollectionsStore.toggleTrackFavorite(track) })
                     }
                 }
             }
             if (content?.playlists?.isNotEmpty() == true) item("tailored") {
                 HomeSection(desktopString("ui.home.section.tailored"), desktopString("ui.common.view_all"), { onTool("Playlists") }) {
                     DesktopHomePagingShelf(content.playlists.take(12), { it.id }, mediaWidth, 24.dp, reserved, "tailored") { playlist ->
+                        val key = MeloXCollectionsStore.keyFor(playlist)
+                        val fav = key in collections.favoritePlaylistKeys
                         DesktopHomeMediaCard(playlist.name, playlist.creatorName.ifBlank { playlist.copywriter.orEmpty() }, playlist.coverUrl,
                             mediaWidth, "desktop-home-media-playlist:${playlist.id}", playlist.playCount,
-                            onOpen = { onPlaylist(playlist) }, onPlay = { onPlayPlaylist(playlist) })
+                            onOpen = { onPlaylist(playlist) }, onPlay = { onPlayPlaylist(playlist) },
+                            isFavorited = fav, onToggleFavorite = { MeloXCollectionsStore.togglePlaylistFavorite(playlist) })
                     }
                 }
             }
@@ -166,11 +195,12 @@ internal fun MeloXDesktopHome(content: NeteaseHomeContent?, recentSongs: List<Se
 
 @Composable
 private fun HomeSection(title: String, trailing: String? = null, onTrailing: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    val accent = MeloXColors.appleAccent()
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f).wrapContentHeight(unbounded = true), fontSize = 23.sp, lineHeight = 28.sp, fontFamily = MeloXDesktopDisplayFontFamily, fontWeight = FontWeight.Bold)
+            Text(title, Modifier.weight(1f).wrapContentHeight(unbounded = true), fontSize = 22.sp, lineHeight = 27.sp, fontFamily = MeloXDesktopDisplayFontFamily, fontWeight = FontWeight.Bold)
             if (trailing != null && onTrailing != null) Text(trailing, Modifier.testTag("desktop-home-section:$title")
-                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onTrailing), color = Color.Red, fontSize = 13.sp)
+                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onTrailing), color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
         content()
     }
@@ -224,14 +254,33 @@ private fun DesktopQuickActionCard(action: DesktopQuickAction, artwork: String?,
 }
 
 @Composable
-private fun DesktopHomeHeroPlaylist(playlist: NeteasePlaylistSummary, width: Dp, onOpen: () -> Unit) {
+private fun DesktopHomeHeroPlaylist(playlist: NeteasePlaylistSummary, width: Dp, isFavorited: Boolean, onToggleFavorite: () -> Unit, onOpen: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val scale by animateFloatAsState(if (hovered) 1.025f else 1f, tween(if (MeloXSettingsRuntime.reduceMotion) 0 else 280), label = "home-hero-artwork")
-    Box(Modifier.size(width).clip(ContinuousRoundedRectangle(10.dp)).testTag("desktop-home-playlist:${playlist.id}")
+    val duration = if (MeloXSettingsRuntime.reduceMotion) 0 else 260
+    val scale by animateFloatAsState(if (hovered) 1.022f else 1f, tween(duration), label = "home-hero-artwork")
+    val accent = MeloXColors.appleAccent()
+    val shape = ContinuousRoundedRectangle(14.dp)
+    Box(Modifier.size(width).clip(shape).border(0.5.dp, Color.White.copy(alpha = 0.14f), shape)
+        .testTag("desktop-home-playlist:${playlist.id}")
         .hoverable(interaction).clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen)) {
         MeloXBrowseArtworkImage(playlist.coverUrl, Color.DarkGray, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale })
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .08f), Color.Black.copy(alpha = .78f)))))
+        AnimatedVisibility(hovered || isFavorited || MeloXPointerMode.touch,
+            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+            enter = fadeIn(tween(duration)) + scaleIn(tween(duration)),
+            exit = fadeOut(tween(duration)) + scaleOut(tween(duration))) {
+            Box(Modifier.size(34.dp).shadow(8.dp, CircleShape).clip(CircleShape)
+                .background(Color.Black.copy(alpha = if (isFavorited) .62f else .46f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                .testTag("desktop-home-playlist:${playlist.id}:favorite")
+                .semantics { contentDescription = desktopString(if (isFavorited) "ui.desktop.collection.unfavorite" else "ui.desktop.collection.favorite") }
+                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onToggleFavorite),
+                contentAlignment = Alignment.Center) {
+                MeloXSymbolIcon(if (isFavorited) MeloXSymbol.HeartFill else MeloXSymbol.Heart, size = 14,
+                    weight = FontWeight.SemiBold, color = if (isFavorited) accent else Color.White)
+            }
+        }
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(playlist.copywriter ?: desktopString("ui.home.section.tailored"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = .66f))
             Text(playlist.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)

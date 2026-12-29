@@ -5,6 +5,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 object MeloXColors {
+    // macOS 27 Apple Music design tokens
+    val AppleMusicAccentDark = Color(0xFFFA233B)
+    val AppleMusicAccentLight = Color(0xFFFA2D48)
+    val MacDarkCanvas = Color(0xFF141416)
+    val MacDarkSidebar = Color(0xFF1A1A1E)
+    val MacDarkElevated = Color(0xFF222227)
+    val MacDarkSurfaceVariant = Color(0xFF2B2B32)
+    val MacDarkHairline = Color(0x18FFFFFF)
+    val MacLightCanvas = Color(0xFFFFFFFF)
+    val MacLightSidebar = Color(0xFFF5F5F7)
+    val MacLightElevated = Color(0xFFFBFBFD)
+    val MacLightSurfaceVariant = Color(0xFFECECF0)
+    val MacLightHairline = Color(0x14000000)
+
+    @Composable
+    fun appleAccent(): Color {
+        val dark = MaterialTheme.colorScheme.background.red * 0.2126f +
+            MaterialTheme.colorScheme.background.green * 0.7152f +
+            MaterialTheme.colorScheme.background.blue * 0.0722f < 0.5f
+        return if (dark) AppleMusicAccentDark else AppleMusicAccentLight
+    }
+
     // Dark theme (primary - MeloX is always dark)
     val Background = Color(0xFF0B0B0D)
     val Surface = Color(0xFF151518)

@@ -1,9 +1,12 @@
-# MeloX Windows
+# MeloX Windows (Fork)
 
 [![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
+> [!NOTE]
+> 本仓库（[c885204484-lang/Melox-win-](https://github.com/c885204484-lang/Melox-win-)）于 **2026 年 12 月** 由上游开源项目 [MeloX-Third/MeloX-Windows](https://github.com/MeloX-Third/MeloX-Windows) 二次开发而来，完整保留上游版权与免责声明，并继续遵循 **GNU General Public License v3.0 (GPLv3)** 协议开源。完整许可见根目录 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
+
 <p align="center">
-  <img src="https://raw.githubusercontent.com/lladlam/MeloX-Android/main/android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png" width="128" alt="MeloX icon" />
+  <img src="desktop/src/main/resources/branding/melox-android.png" width="128" alt="MeloX icon" />
 </p>
 
 <p align="center">
@@ -95,8 +98,8 @@ MeloX Windows 基于 [lladlam/MeloX-Android](https://github.com/lladlam/MeloX-An
 
    ```bash
     git lfs install
-    git clone https://github.com/lladlam/MeloX-Windows.git
-    cd MeloX-Windows
+    git clone https://github.com/c885204484-lang/Melox-win-.git
+    cd Melox-win-
     git lfs pull
    ```
 
@@ -163,8 +166,9 @@ MeloX Windows 的主体代码来自 MeloX Android 的跨平台移植工作。
 
 ### 上游项目
 
-- [lladlam/MeloX-Android](https://github.com/lladlam/MeloX-Android) — 本项目的直接来源，提供核心业务逻辑；
-- [lladlam/MeloX](https://github.com/lladlam/MeloX) — MeloX 的上游项目。
+- [MeloX-Third/MeloX-Windows](https://github.com/MeloX-Third/MeloX-Windows) — 本二开仓库的直接上游项目；
+- [lladlam/MeloX-Android](https://github.com/lladlam/MeloX-Android) — MeloX Windows 的直接来源，提供核心业务逻辑；
+- [lladlam/MeloX](https://github.com/lladlam/MeloX) — MeloX 的原始上游项目。
 
 ### 技术依赖
 

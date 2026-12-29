@@ -111,21 +111,22 @@ class KugouPlaylistClient(
         )
     }
 
-    private fun parseTrack(item: JSONObject): MusicTrack? {
-        val hash = kugouFirstString(item, "FileHash", "Hash", "hash", "filehash").uppercase()
+    internal fun parseTrack(item: JSONObject): MusicTrack? {
+        if (isKugouTrackContainer(item)) return null
+        val hash = kugouTrackFieldString(item, "FileHash", "Hash", "hash", "filehash").uppercase()
         if (hash.isBlank()) return null
         val (title, singer) = recoverKugouTrackText(
-            kugouFirstString(item, "SongName", "songname", "AudioName", "audio_name", "FileName", "filename", "name"),
+            kugouTrackFieldString(item, "SongName", "songname", "AudioName", "audio_name", "FileName", "filename", "name"),
             kugouSingerName(item, "SingerName", "singername", "author_name", "AuthorName"),
         )
         if (title.isBlank()) return null
-        val albumName = kugouFirstString(item, "AlbumName", "album_name", "albumname")
-        val albumId = kugouFirstString(item, "AlbumID", "album_id", "albumid").takeIf(String::isNotBlank)
-        val albumAudioId = kugouFirstLong(item, "album_audio_id", "MixSongID", "mixsongid", "AlbumAudioID", "Audioid", "audio_id")
+        val albumName = kugouTrackFieldString(item, "AlbumName", "album_name", "albumname")
+        val albumId = kugouTrackFieldString(item, "AlbumID", "album_id", "albumid").takeIf(String::isNotBlank)
+        val albumAudioId = kugouTrackFieldPositiveLong(item, "album_audio_id", "MixSongID", "mixsongid", "AlbumAudioID", "Audioid", "audio_id")
             .takeIf { it > 0 }
         val artwork = kugouArtworkUrl(item)
         val artists = singer
-            .split(Regex("\\s*(?:、|/|&|,|;|；)\\s*"))
+            .split(KugouArtistSplitRegex)
             .map(String::trim)
             .filter(String::isNotBlank)
             .ifEmpty { listOf("未知歌手") }
@@ -142,7 +143,7 @@ class KugouPlaylistClient(
                 )
             },
             artworkUrl = artwork,
-            durationMs = kugouFirstLong(item, "Duration", "duration", "time_length").takeIf { it > 0 }?.let { if (it > 100_000L) it else it * 1_000L },
+            durationMs = kugouTrackNodeDurationMs(item),
             providerMetadata = ProviderTrackMetadata.Kugou(
                 hash = hash,
                 albumAudioId = albumAudioId,

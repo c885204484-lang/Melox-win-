@@ -127,6 +127,8 @@ internal class MeloXDualDecodeSession(
                 val publishLock = Any()
                 var handedOff = -1L
                 val mixer = MeloXPcmMix(bassSwap)
+                val vocalAttenuator = melox.playback.MeloXVocalAttenuator()
+                val soundProfile = melox.playback.MeloXSoundProfileProcessor()
                 val equalizer = melox.playback.MeloXEqualizerController()
                 fun publish() = synchronized(publishLock) {
                     if (closed.get() || revision.get() != version) return
@@ -242,6 +244,8 @@ internal class MeloXDualDecodeSession(
                         while (paused.get() && !closed.get() && revision.get() == version) delay(10)
                         if (closed.get() || revision.get() != version) break
                         if (!started) { started = true; onReady() }
+                        vocalAttenuator.process(blockA, count)
+                        soundProfile.process(blockA, count)
                         equalizer.process(blockA, count, volume)
                         val endpoint = line
                         writePcmBlock(endpoint, blockA, count,
@@ -267,6 +271,8 @@ internal class MeloXDualDecodeSession(
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) { if (!closed.get() && revision.get() == version) throw failure }
                 finally {
+                    vocalAttenuator.release()
+                    soundProfile.release()
                     equalizer.release()
                     withContext(NonCancellable) { monitor?.cancelAndJoin() }
                     line?.let { output.compareAndSet(it, null); runCatching { it.stop(); it.close() } }
