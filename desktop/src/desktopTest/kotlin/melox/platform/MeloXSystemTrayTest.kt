@@ -20,8 +20,16 @@ class MeloXSystemTrayTest {
     fun trayFontSupportsChineseLabelsWithoutTofu() {
         val font = MeloXSystemTray.selectTrayFont(13f)
         assertTrue(font.family.isNotBlank())
-        assertTrue(font.canDisplay('显'), "Expected tray font ${font.family} to render Chinese characters")
-        assertTrue(font.canDisplay('退'), "Expected tray font ${font.family} to render Chinese characters")
+        val hostHasCjkFont = runCatching {
+            java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.any { name ->
+                val f = java.awt.Font(name, java.awt.Font.PLAIN, 13)
+                f.canDisplay('显') && f.canDisplay('退')
+            }
+        }.getOrDefault(false)
+        if (hostHasCjkFont) {
+            assertTrue(font.canDisplay('显'), "Expected tray font ${font.family} to render Chinese characters")
+            assertTrue(font.canDisplay('退'), "Expected tray font ${font.family} to render Chinese characters")
+        }
     }
 
     @Test

@@ -26,4 +26,10 @@ jobs:
       - name: Verify pinned upstream resource hashes
         run: python tools/verify_pinned_resources.py --sources --output desktop/build/verification/source-pinned-resources.json
       - name: Run shared and desktop unit tests
-        run: gradle :shared:desktopTest :desktop:desktopTest --console=plain
+        shell: pwsh
+        run: |
+          $tmpDir = Join-Path $pwd "build-tmp"
+          New-Item -ItemType Directory -Force $tmpDir | Out-Null
+          $env:TMP = $tmpDir
+          $env:TEMP = $tmpDir
+          gradle :shared:desktopTest :desktop:desktopTest --console=plain

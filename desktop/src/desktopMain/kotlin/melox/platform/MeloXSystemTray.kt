@@ -79,10 +79,17 @@ internal class MeloXSystemTray private constructor(
 
         internal fun selectTrayFont(size: Float = 13f, bold: Boolean = false): Font {
             val style = if (bold) Font.BOLD else Font.PLAIN
-            val preferred = listOf("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI")
-                .firstOrNull { it in availableFontFamilies }
-                ?: Font.SANS_SERIF
-            return Font(preferred, style, size.toInt()).deriveFont(size)
+            val cjkPreferred = listOf("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "SimSun", "NSimSun", "Yu Gothic UI")
+            val chosen = cjkPreferred
+                .asSequence()
+                .filter { it in availableFontFamilies }
+                .map { Font(it, style, size.toInt()).deriveFont(size) }
+                .firstOrNull { it.canDisplay('显') && it.canDisplay('退') }
+            if (chosen != null) return chosen
+            val dialog = Font(Font.DIALOG, style, size.toInt()).deriveFont(size)
+            if (dialog.canDisplay('显') && dialog.canDisplay('退')) return dialog
+            val fallback = if ("Segoe UI" in availableFontFamilies) "Segoe UI" else Font.SANS_SERIF
+            return Font(fallback, style, size.toInt()).deriveFont(size)
         }
 
         internal fun resolvePopupLocation(

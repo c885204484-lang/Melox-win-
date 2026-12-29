@@ -66,7 +66,13 @@ jobs:
         run: python tools/verify_pinned_resources.py --sources --output desktop/build/verification/source-pinned-resources.json
 
       - name: Run unit tests
-        run: gradle :shared:desktopTest :desktop:desktopTest "-Pmelox.version=${{ steps.meta.outputs.version }}" --console=plain
+        shell: pwsh
+        run: |
+          $tmpDir = Join-Path $pwd "build-tmp"
+          New-Item -ItemType Directory -Force $tmpDir | Out-Null
+          $env:TMP = $tmpDir
+          $env:TEMP = $tmpDir
+          gradle :shared:desktopTest :desktop:desktopTest "-Pmelox.version=${{ steps.meta.outputs.version }}" --console=plain
 
       - name: Build slim Windows portable bundle (no Linux binaries, external ffmpeg.exe)
         run: gradle :desktop:preparePortableBundle "-Pmelox.version=${{ steps.meta.outputs.version }}" -PmeloxPortableExternalDecoder=true --console=plain
