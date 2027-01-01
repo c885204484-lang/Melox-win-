@@ -1,12 +1,12 @@
 {
   "version": "1.0.1",
   "tag": "v1.0.1",
-  "publishedAt": "2026-12-29T12:00:00Z",
-  "notes": "v1.0.1 二开更新：修复同专辑切歌封面空白、音量持久化、AutoMix 元数据覆写、人声消除爆音与静音掉帧、酷狗解析与多项桌面体验；支持国内免翻墙多镜像一键自动更新与 Windows 便携包瘦身。",
+  "publishedAt": "2027-01-01T04:06:32Z",
+  "notes": "MeloX Windows v1.0.1 正式发布（瘦身便携包，支持国内免翻墙一键自动更新，保留 .melox 本地数据）。",
   "pageUrl": "https://github.com/c885204484-lang/Melox-win-/releases/tag/v1.0.1",
   "windows": {
     "assetName": "MeloX-Desktop-Windows-1.0.1.zip",
     "downloadUrl": "https://github.com/c885204484-lang/Melox-win-/releases/download/v1.0.1/MeloX-Desktop-Windows-1.0.1.zip",
-    "sha256": ""
+    "sha256": "f3f78fc88f42caf6074745a9224fd63730ab06718313050018546da112469f3c"
   }
 }
