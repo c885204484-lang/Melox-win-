@@ -35,6 +35,11 @@ class LanPluginRelayTest {
                     assertEquals(200, response.code)
                     assertEquals(0, response.body.bytes().size)
                 }
+                // HEAD responses can complete on the client before the server thread's finally block closes the stream.
+                val deadline = System.nanoTime() + 2_000_000_000L
+                while (closed.get() < 2 && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
                 assertEquals(2, closed.get())
                 current = false
                 client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { response ->
