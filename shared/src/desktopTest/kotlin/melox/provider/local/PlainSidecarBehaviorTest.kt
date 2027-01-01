@@ -45,7 +45,12 @@ class PlainSidecarBehaviorTest {
             val audio=File(root,"song.wav").apply{writeBytes(byteArrayOf(1,2,3))}
             val outside=File(data,"outside.lrc").apply{writeText("[00:01.00]Outside not authorized")}
             val symbolic=runCatching{Files.createSymbolicLink(File(root,"song.lrc").toPath(),outside.toPath())}.getOrNull()
-            if(symbolic!=null) assertNull(LocalLyricsFiles.read(audio.toURI().toString()))
+            if(symbolic!=null) {
+                assertNull(LocalLyricsFiles.read(audio.toURI().toString()))
+                // On case-insensitive Windows NTFS (e.g. elevated CI runners), song.LRC below would
+                // resolve through the song.lrc symlink and overwrite outside.lrc unless removed first.
+                Files.deleteIfExists(symbolic)
+            }
             val huge=File(root,"song.LRC");java.io.RandomAccessFile(huge,"rw").use{it.setLength(4L*1024*1024+1)}
             assertNull(LocalLyricsFiles.read(audio.toURI().toString()))
             val ttml=File(root,"song.ttml").apply{writeText("""<?xml version="1.0"?><!DOCTYPE tt [<!ENTITY sentinel SYSTEM "file:///not-readable">]><tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:00:01.000">&sentinel;</p></div></body></tt>""")}

@@ -68,7 +68,7 @@ jobs:
       - name: Run unit tests
         shell: pwsh
         run: |
-          $tmpDir = Join-Path $pwd "build-tmp"
+          $tmpDir = Join-Path $pwd "build/ci-tmp"
           New-Item -ItemType Directory -Force $tmpDir | Out-Null
           $env:TMP = $tmpDir
           $env:TEMP = $tmpDir
@@ -89,7 +89,8 @@ jobs:
           $zipName = "MeloX-Desktop-Windows-$ver.zip"
           $zipPath = Join-Path (Resolve-Path $outDir) $zipName
           if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-          Compress-Archive -Path $bundleRoot -DestinationPath $zipPath -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($bundleRoot.Path, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
           $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zipName`n" | Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Encoding ascii -NoNewline
 
@@ -124,7 +125,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
-          git checkout -B main origin/main
+          git checkout -f -B main origin/main
           Copy-Item "desktop/build/release-assets/release-manifest.json" "release-manifest.json" -Force
           git add release-manifest.json
           git diff --cached --quiet
@@ -141,16 +142,20 @@ jobs:
           $tag = "${{ steps.meta.outputs.tag }}"
           $zipName = "${{ steps.pkg.outputs.zip_name }}"
           $sha = "${{ steps.pkg.outputs.sha256 }}"
-          $body = @"
-          ## MeloX Windows $tag
+          $body = @'
+          ## MeloX Windows __TAG__
 
-          - 便携免安装包：`$zipName`
-          - SHA-256：`$sha`
+          - 便携免安装包：`__ZIP__`
+          - SHA-256：`__SHA__`
           - 解压直接运行 `MeloX-Desktop.exe`；旧版用户可在软件内 **关于 → 检查更新** 一键免翻墙自动更新，用户数据保存在 `%USERPROFILE%\.melox` 不会丢失。
           - 本项目由 `MeloX-Third/MeloX-Windows` 二次开发，遵循 GNU GPLv3 开源协议（随包附带 `LICENSE` 与 `THIRD_PARTY_NOTICES.txt`）。
-          "@
+          '@.Replace('__TAG__', $tag).Replace('__ZIP__', $zipName).Replace('__SHA__', $sha)
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
           gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevPref
+          if ($exists) {
             gh release upload $tag "desktop/build/release-assets/$zipName" "desktop/build/release-assets/SHA256SUMS.txt" "desktop/build/release-assets/release-manifest.json" --clobber
           } else {
             gh release create $tag "desktop/build/release-assets/$zipName" "desktop/build/release-assets/SHA256SUMS.txt" "desktop/build/release-assets/release-manifest.json" --title "MeloX Windows $tag" --notes $body

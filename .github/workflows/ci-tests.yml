@@ -28,7 +28,7 @@ jobs:
       - name: Run shared and desktop unit tests
         shell: pwsh
         run: |
-          $tmpDir = Join-Path $pwd "build-tmp"
+          $tmpDir = Join-Path $pwd "build/ci-tmp"
           New-Item -ItemType Directory -Force $tmpDir | Out-Null
           $env:TMP = $tmpDir
           $env:TEMP = $tmpDir
